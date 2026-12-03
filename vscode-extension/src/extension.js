@@ -419,13 +419,7 @@ function activate(context) {
   };
   const cmdRefresh = vscode.commands.registerCommand("rbxcraft.refresh", refreshAll);
 
-  // Auto-sync default.project.json when architecture.json or src/**/*.luau changes
-  const archWatcher = vscode.workspace.createFileSystemWatcher("**/architecture.json");
-  archWatcher.onDidChange(refreshAll);
-  archWatcher.onDidCreate(refreshAll);
-  archWatcher.onDidDelete(refreshAll);
-
-  const srcWatcher = vscode.workspace.createFileSystemWatcher("**/src/**/*.luau");
+  // Auto-sync default.project.json, sourcemap.json & CraftTypes.luau
   const autoSync = async () => {
     invalidateIndex();
     if (!vscode.workspace.getConfiguration("rbxcraft").get("autoSync", true)) return;
@@ -438,9 +432,26 @@ function activate(context) {
       cachedIndex = indexer.generateCraftTypes(root, arch).idx;
     }
   };
+
+  const refreshAndSync = () => {
+    refreshAll();
+    autoSync();
+  };
+
+  const archWatcher = vscode.workspace.createFileSystemWatcher("**/architecture.json");
+  archWatcher.onDidChange(refreshAndSync);
+  archWatcher.onDidCreate(refreshAndSync);
+  archWatcher.onDidDelete(refreshAll);
+
+  const srcWatcher = vscode.workspace.createFileSystemWatcher("**/src/**/*.luau");
   srcWatcher.onDidCreate(autoSync);
   srcWatcher.onDidDelete(autoSync);
   srcWatcher.onDidChange(invalidateIndex);
+
+  const renameSub = vscode.workspace.onDidRenameFiles(autoSync);
+
+  // Sync automatically on startup so existing projects immediately get sourcemap.json & CraftTypes.luau
+  autoSync();
 
   context.subscriptions.push(
     statusBar,
@@ -453,6 +464,7 @@ function activate(context) {
     cmdRefresh,
     archWatcher,
     srcWatcher,
+    renameSub,
     ...intelliSenseDisposables
   );
 }
