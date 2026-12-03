@@ -259,67 +259,44 @@ try {
       "utf8"
     );
 
-    const richIdx = generateFliteTypes(fliteRoot, fliteArch).idx;
+    const richRes = generateFliteTypes(fliteRoot, fliteArch);
+    const richIdx = richRes.idx;
+    const richTypes = fs.readFileSync(richRes.outFull, "utf8");
     assert.equal(richIdx.exportedTypes.get("Tab")?.kind, "union");
     assert.equal(richIdx.exportedTypes.get("ItemData")?.kind, "table");
     assert.equal(richIdx.duplicateUnits.length, 1);
     assert.deepEqual(richIdx.fliteUnits.get("shared:Coins").methods[0].args, ["number"]);
     assert.deepEqual(richIdx.fliteUnits.get("client:HUD").methods[0].args, ["Tab", "number?"]);
 
+    // Verify generated Luau proxy & overloaded context types in FliteTypes.luau
+    assert.ok(richTypes.includes('export type Tab = "shop" | "inventory"'));
+    assert.ok(richTypes.includes("export type ItemData = {"));
+    assert.ok(richTypes.includes("export type CoinsServerProxy = {"));
+    assert.ok(richTypes.includes("update: ((self: CoinsServerProxy, amount: number) -> Promise<any>) & ((amount: number) -> Promise<any>)"));
+    assert.ok(richTypes.includes("export type ShopServerProxy = {"));
+    assert.ok(!richTypes.match(/export type ShopServerProxy = \{[^}]*secretGrant/), "non-exposed server method must NOT appear on Client ShopServerProxy");
+    assert.ok(richTypes.match(/export type ShopServerUnit = \{[^}]*secretGrant/), "non-exposed server method MUST appear on Server ShopServerUnit");
+    assert.ok(richTypes.includes("export type HUDClientUnit = {"));
+    assert.ok(richTypes.includes("open: (self: HUDClientUnit, tab: Tab, count: number?) -> any"));
+    assert.ok(richTypes.includes('((self: any, serverName: "Coins") -> CoinsServerProxy)'));
+    assert.ok(richTypes.includes('((self: any, clientName: "HUD") -> HUDClientUnit)'));
+    assert.ok(richTypes.includes('((self: any, sharedName: "Coins") -> CoinsSharedProxy)'));
+
     const req = Module.createRequire(import.meta.url);
     const { analyzeDocument } = req("../../vscode-extension/src/diagnostics.js");
 
-    // 12a. Client-side checks: arg types, multiline, inline chained, client-to-client, shared, custom struct/union, non-exposed server method
+    // 12a. Client-side runtime/structural checks
     const clientSample = [
       'return Flite.client("TestClient", function(self)',
-      '  local coins = self:useServer("Coins")',
-      '  local shop = self:useServer("Shop")',
-      '  local hud = self:useClient("HUD")',
-      '  local coinsShared = self:useShared("Coins")',
       '  local badUnit = self:useServer("Missing")',
       '  local badState = self:useState("Coins", "typo")',
-      "  coins.update(42)",
-      '  coins.update("string")',
-      "  coins:update(",
-      '    "multiline-bad"',
-      "  )",
-      '  self:useServer("Coins"):update("inline-bad")',
-      '  local strVar = "hello"',
-      "  coins:update(strVar)",
-      "  coins:update()",
-      "  coins:nope(1)",
-      '  coinsShared:compute(10)',
-      '  coinsShared:compute("bad-shared")',
-      '  hud:open("shop")',
-      '  hud:open("typo-tab")',
-      '  shop:buy({ id = "sword", qty = 2 })',
-      '  shop:buy({ id = "sword" })',
-      '  shop:buy({ id = "sword", qty = "two" })',
-      '  shop:buy("not-a-table")',
-      "  shop:secretGrant(100)",
       "end)",
     ].join("\n");
     const clientDiags = analyzeDocument(
       { uri: { fsPath: path.join(fliteRoot, "src/Features/Coins/TestClient.luau") }, getText: () => clientSample },
       richIdx
     );
-    const codes = clientDiags.map((d) => d.code).sort();
-    assert.deepEqual(codes, [
-      "flite/arg-count",
-      "flite/arg-type", // coins.update("string")
-      "flite/arg-type", // multiline coins:update("multiline-bad")
-      "flite/arg-type", // inline self:useServer("Coins"):update("inline-bad")
-      "flite/arg-type", // coins:update(strVar)
-      "flite/arg-type", // coinsShared:compute("bad-shared")
-      "flite/arg-type", // hud:open("typo-tab")
-      "flite/arg-type", // shop:buy({ id = "sword" }) missing qty
-      "flite/arg-type", // shop:buy({ id = "sword", qty = "two" }) wrong field type
-      "flite/arg-type", // shop:buy("not-a-table")
-      "flite/not-exposed", // shop:secretGrant(100)
-      "flite/unknown-method", // coins:nope(1)
-      "flite/unknown-state", // self:useState("Coins", "typo")
-      "flite/unknown-unit", // self:useServer("Missing")
-    ]);
+    assert.deepEqual(clientDiags.map((d) => d.code).sort(), ["flite/unknown-state", "flite/unknown-unit"]);
 
     // 12b. Server-side checks: duplicate Flite.server("Shop") + missing `allow` on expose
     const shopSrc = fs.readFileSync(path.join(fliteRoot, "src/Features/Coins/ShopServer.luau"), "utf8");

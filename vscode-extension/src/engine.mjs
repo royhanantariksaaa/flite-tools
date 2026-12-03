@@ -23,8 +23,9 @@ export const TEMPLATES = {
   fliteServer: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
+local FliteTypes = require(ReplicatedStorage.Libraries.FliteTypes)
 
-return Flite.server("{{Name}}", function(self: Flite.Server)
+return Flite.server("{{Name}}", function(self: FliteTypes.Server)
 \tlocal value = self:useMapState("value", 0)
 
 \tself:onPlayerAdded(function(player)
@@ -34,7 +35,7 @@ return Flite.server("{{Name}}", function(self: Flite.Server)
 \tself:expose("update", {
 \t\targs = { "number" },
 \t\tallow = Flite.perm.allowAll(),
-\t}, function(_self, player, amount)
+\t}, function(_self, player, amount: number)
 \t\tvalue:set(player, amount)
 \t\treturn value:get(player)
 \tend)
@@ -43,8 +44,9 @@ end)
   fliteClient: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
+local FliteTypes = require(ReplicatedStorage.Libraries.FliteTypes)
 
-return Flite.client("{{Name}}", function(self: Flite.Client)
+return Flite.client("{{Name}}", function(self: FliteTypes.Client)
 \tlocal serverUnit = self:useServer("{{Name}}")
 \tlocal value = self:useState("{{Name}}", "value")
 
@@ -59,8 +61,9 @@ end)
   fliteShared: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
+local FliteTypes = require(ReplicatedStorage.Libraries.FliteTypes)
 
-return Flite.shared("{{Name}}", function(self: Flite.Shared)
+return Flite.shared("{{Name}}", function(self: FliteTypes.Shared)
 \tself:expose("compute", function(_self, input: number)
 \t\treturn input
 \tend)
@@ -69,8 +72,9 @@ end)
   service: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
+local FliteTypes = require(ReplicatedStorage.Libraries.FliteTypes)
 
-return Flite.server("{{Name}}Service", function(self: Flite.Server)
+return Flite.server("{{Name}}Service", function(self: FliteTypes.Server)
 \tself:onInit(function()
 \t\t-- Wire dependencies here via self:useServer("...") / self:useShared("...")
 \tend)
@@ -83,8 +87,9 @@ end)
   controller: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
+local FliteTypes = require(ReplicatedStorage.Libraries.FliteTypes)
 
-return Flite.client("{{Name}}Controller", function(self: Flite.Client)
+return Flite.client("{{Name}}Controller", function(self: FliteTypes.Client)
 \tself:onStart(function()
 \t\tprint("[{{Name}}Controller] Started")
 \tend)
@@ -149,8 +154,9 @@ end
   ecsServerSystem: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
+local FliteTypes = require(ReplicatedStorage.Libraries.FliteTypes)
 
-return Flite.server("{{Name}}System", function(self: Flite.Server)
+return Flite.server("{{Name}}System", function(self: FliteTypes.Server)
 \tself:onHeartbeat(function(_dt: number)
 \t\t-- Process server entities with matching components
 \tend)
@@ -159,8 +165,9 @@ end)
   ecsClientSystem: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
+local FliteTypes = require(ReplicatedStorage.Libraries.FliteTypes)
 
-return Flite.client("{{Name}}System", function(self: Flite.Client)
+return Flite.client("{{Name}}System", function(self: FliteTypes.Client)
 \tself:onHeartbeat(function(_dt: number)
 \t\t-- Process client entities with matching components
 \tend)
