@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+- Added **Starter Library Kit** (`UI.luau`, `Net.luau`, `Sync.luau`, `Tween.luau`) bundled right inside the extension — selectable during `Initialize Project` or anytime via `RbxCraft: Add Starter Libraries`.
+- Added **Live Roblox Security & Boundary Diagnostics** (`rbxcraft.diagnostics`): real-time VS Code warnings/errors for Client→ServerScriptService access, unvalidated `Net.fn()`, legacy `wait()`/`spawn()`, and `:SetAsync()`.
+- Added **Custom Templates** (`.rbxcraft/templates/*.luau`) + `RbxCraft: Eject / Customize Template` command.
+- Added **One-Click Dev Controls** right in the Explorer sidebar: `Start Argon Serve` and `Open Storybook (rur-native)`.
+- Full multi-root workspace support, automatic `sourcemap.json`, safe JSON recovery, manual helper file routing, `init.luau` support, and collision warnings.
+
 ## 0.2.0
 - Added **Project Indexer & `CraftTypes.luau` Codegen** (`rbxcraft types` / `RbxCraft: Generate CraftTypes.luau`): auto-generates strict Luau unions for `CssClass`, `StoreName`, `TagName`, and every architecture kind (`ServiceName`, `FeatureName`, custom kinds).
 - Added **Native VS Code Luau IntelliSense** (Completion, Hover, and Ctrl+Click Go-to-Definition):

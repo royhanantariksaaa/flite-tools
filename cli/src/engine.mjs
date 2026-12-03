@@ -1,8 +1,16 @@
 // Core schema-driven engine for rbxcraft (used by both CLI and VS Code extension)
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ARCH_FILE = "architecture.json";
+export const STARTER_LIBRARIES = [
+  { id: "UI", file: "UI.luau", desc: "Declarative reactive UI + signals + UI.css + ParticleEmitter2D" },
+  { id: "Net", file: "Net.luau", desc: "Typed, validated RemoteFunction & RemoteEvent wrapper" },
+  { id: "Sync", file: "Sync.luau", desc: "Server-authoritative per-player stores (requires Net + UI)" },
+  { id: "Tween", file: "Tween.luau", desc: "Fast SoA tween scheduler for UI.State, tables & Instances" },
+];
 
 export const TEMPLATES = {
   sharedModule: `--!strict
@@ -549,6 +557,73 @@ export function switchArchitecture(root, presetKey, { keepCustomKinds = false, c
   return arch;
 }
 
+function resolveTemplate(root, spec) {
+  if (spec.inlineTemplate) return spec.inlineTemplate;
+  const tplName = spec.template || "sharedModule";
+  const customDir = path.join(root, ".rbxcraft", "templates");
+  for (const candidate of [tplName, `${tplName}.luau`]) {
+    const p = path.join(customDir, candidate);
+    if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+      return fs.readFileSync(p, "utf8");
+    }
+  }
+  return TEMPLATES[tplName] || TEMPLATES.sharedModule;
+}
+
+export function ejectTemplate(root, templateName) {
+  const content = TEMPLATES[templateName];
+  if (!content) throw new Error(`Unknown built-in template "${templateName}".`);
+  const outRel = `.rbxcraft/templates/${templateName}.luau`;
+  const outFull = path.join(root, outRel);
+  fs.mkdirSync(path.dirname(outFull), { recursive: true });
+  if (!fs.existsSync(outFull)) {
+    fs.writeFileSync(outFull, content, "utf8");
+  }
+  return { outRel, outFull };
+}
+
+function getBundledLibrariesDir() {
+  for (const rel of ["../templates/libraries", "../../cli/templates/libraries"]) {
+    const p = path.resolve(__dirname, rel);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+export function getLibrariesDir(root, arch) {
+  const libRoute = arch?.staticRoutes?.["ReplicatedStorage.Libraries"];
+  if (libRoute) return libRoute.replace(/\/+$/, "");
+  const rsRoute = arch?.staticRoutes?.ReplicatedStorage;
+  if (rsRoute) return `${rsRoute.replace(/\/+$/, "")}/Libraries`;
+  return "src/Libraries";
+}
+
+export function installStarterLibraries(root, arch, libIds = ["UI", "Net", "Sync", "Tween"], { force = false } = {}) {
+  const bundledDir = getBundledLibrariesDir();
+  if (!bundledDir) throw new Error("Bundled starter libraries directory not found.");
+  const targetRelDir = getLibrariesDir(root, arch);
+  const installed = [];
+  const skipped = [];
+
+  for (const id of libIds) {
+    const meta = STARTER_LIBRARIES.find((l) => l.id === id);
+    if (!meta) continue;
+    const srcFile = path.join(bundledDir, meta.file);
+    if (!fs.existsSync(srcFile)) continue;
+    const relPath = `${targetRelDir}/${meta.file}`;
+    const dstFile = path.join(root, relPath);
+    if (fs.existsSync(dstFile) && !force) {
+      skipped.push(relPath);
+      continue;
+    }
+    fs.mkdirSync(path.dirname(dstFile), { recursive: true });
+    fs.copyFileSync(srcFile, dstFile);
+    installed.push(relPath);
+  }
+  if (arch) syncProjectJson(root, arch);
+  return { installed, skipped };
+}
+
 export function makeKind(root, arch, kind, name, { force = false } = {}) {
   const def = arch.kinds?.[kind];
   if (!def) throw new Error(`Unknown kind "${kind}" for architecture "${arch.architecture}".`);
@@ -567,7 +642,7 @@ export function makeKind(root, arch, kind, name, { force = false } = {}) {
       continue;
     }
     fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-    const tpl = spec.inlineTemplate || TEMPLATES[spec.template] || TEMPLATES.sharedModule;
+    const tpl = resolveTemplate(root, spec);
     fs.writeFileSync(fullPath, tpl.replace(/\{\{Name\}\}/g, name), "utf8");
     created.push({ relPath, fullPath, target });
   }

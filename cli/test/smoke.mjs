@@ -10,6 +10,8 @@ import {
   compileProjectJson,
   syncProjectJson,
   readArchitectureSafe,
+  installStarterLibraries,
+  ejectTemplate,
 } from "../src/engine.mjs";
 import { generateCraftTypes } from "../src/indexer.mjs";
 
@@ -134,7 +136,21 @@ try {
   assert.equal(colSync.collisions.length, 1);
   assert.equal(colSync.collisions[0].target, "ReplicatedStorage.Dup.Hero");
 
-  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom, Classic, Collisions, Edge Cases)");
+  // 9. Starter Library Kit + Custom .rbxcraft/templates override
+  const kitRoot = path.join(tmp, "kit");
+  const kitArch = initProject(kitRoot, "vcs");
+  const kitRes = installStarterLibraries(kitRoot, kitArch, ["UI", "Net", "Sync", "Tween"]);
+  assert.equal(kitRes.installed.length, 4);
+  assert.ok(fs.existsSync(path.join(kitRoot, "src/Libraries/UI.luau")));
+  assert.ok(fs.existsSync(path.join(kitRoot, "src/Libraries/Net.luau")));
+
+  const ejected = ejectTemplate(kitRoot, "service");
+  fs.writeFileSync(ejected.outFull, "-- CUSTOM HEADER {{Name}}\nreturn {}\n", "utf8");
+  makeKind(kitRoot, kitArch, "service", "Combat");
+  const combatSrc = fs.readFileSync(path.join(kitRoot, "src/Services/CombatService.server.luau"), "utf8");
+  assert.ok(combatSrc.includes("-- CUSTOM HEADER Combat"));
+
+  console.log("ALL SMOKE TESTS PASSED (v0.3.0: VCS, Feature-Sliced, Custom, Classic, Collisions, Starter Kit, Custom Templates)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

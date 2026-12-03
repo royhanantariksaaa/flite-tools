@@ -2,6 +2,7 @@ const vscode = require("vscode");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createIntelliSenseProviders } = require("./intellisense");
+const { registerDiagnostics } = require("./diagnostics");
 
 let enginePromise = null;
 function getEngine() {
@@ -125,6 +126,28 @@ class RbxCraftTreeProvider {
     typesItem.iconPath = new vscode.ThemeIcon("symbol-interface");
     typesItem.command = { command: "rbxcraft.types", title: "Generate CraftTypes.luau", arguments: [root] };
     items.push(typesItem);
+
+    const libsItem = new vscode.TreeItem("Add Starter Libraries...", vscode.TreeItemCollapsibleState.None);
+    libsItem.iconPath = new vscode.ThemeIcon("package");
+    libsItem.description = "UI, Net, Sync, Tween";
+    libsItem.command = { command: "rbxcraft.addLibraries", title: "Add Starter Libraries", arguments: [root] };
+    items.push(libsItem);
+
+    const tplItem = new vscode.TreeItem("Customize Templates...", vscode.TreeItemCollapsibleState.None);
+    tplItem.iconPath = new vscode.ThemeIcon("file-code");
+    tplItem.description = ".rbxcraft/templates";
+    tplItem.command = { command: "rbxcraft.ejectTemplate", title: "Customize Templates", arguments: [root] };
+    items.push(tplItem);
+
+    const argonItem = new vscode.TreeItem("Start Argon Serve", vscode.TreeItemCollapsibleState.None);
+    argonItem.iconPath = new vscode.ThemeIcon("play");
+    argonItem.command = { command: "rbxcraft.argonServe", title: "Start Argon Serve", arguments: [root] };
+    items.push(argonItem);
+
+    const storyItem = new vscode.TreeItem("Open Storybook (rur-native)", vscode.TreeItemCollapsibleState.None);
+    storyItem.iconPath = new vscode.ThemeIcon("preview");
+    storyItem.command = { command: "rbxcraft.storybook", title: "Open Storybook", arguments: [root] };
+    items.push(storyItem);
 
     return items;
   }
@@ -286,13 +309,34 @@ function activate(context) {
     });
     if (!selected) return;
 
+    const libPicks = await vscode.window.showQuickPick(
+      engine.STARTER_LIBRARIES.map((l) => ({
+        label: l.id,
+        description: l.file,
+        detail: l.desc,
+        picked: true,
+      })),
+      {
+        canPickMany: true,
+        placeHolder: "Select starter libraries to bundle (uncheck all for a blank project)",
+      }
+    );
+    if (!libPicks) return;
+
     const arch = engine.initProject(targetDir, selected.key, projectName);
+    if (libPicks.length > 0) {
+      engine.installStarterLibraries(
+        targetDir,
+        arch,
+        libPicks.map((p) => p.label)
+      );
+    }
     if (locationChoice.mode === "new") {
       await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(targetDir), false);
     } else {
       refreshAll(targetDir);
       vscode.window.showInformationMessage(
-        `RbxCraft: Initialized "${projectName}" with "${selected.key}" (${Object.keys(arch.kinds).length} make kinds).`
+        `RbxCraft: Initialized "${projectName}" with "${selected.key}" (${Object.keys(arch.kinds).length} kinds, ${libPicks.length} starter libs).`
       );
     }
   });
@@ -529,7 +573,79 @@ function activate(context) {
   });
 
   const cmdRefresh = vscode.commands.registerCommand("rbxcraft.refresh", () => refreshAll());
+
+  // Command: Add Starter Libraries (UI, Net, Sync, Tween)
+  const cmdAddLibs = vscode.commands.registerCommand("rbxcraft.addLibraries", async (rootHint) => {
+    const root = await resolveWorkspaceRoot(rootHint);
+    if (!root) return;
+    const engine = await getEngine();
+    const arch = engine.readArchitecture(root);
+
+    const picks = await vscode.window.showQuickPick(
+      engine.STARTER_LIBRARIES.map((l) => ({
+        label: l.id,
+        description: l.file,
+        detail: l.desc,
+        picked: true,
+      })),
+      { canPickMany: true, placeHolder: "Select standalone libraries to install" }
+    );
+    if (!picks || picks.length === 0) return;
+
+    const { installed, skipped } = engine.installStarterLibraries(
+      root,
+      arch,
+      picks.map((p) => p.label)
+    );
+    await syncRoot(root);
+    vscode.window.showInformationMessage(
+      `RbxCraft: Installed ${installed.length} library(s)${skipped.length ? `, skipped ${skipped.length} existing` : ""}.`
+    );
+  });
+
+  // Command: Eject / Customize Template into .rbxcraft/templates/
+  const cmdEjectTpl = vscode.commands.registerCommand("rbxcraft.ejectTemplate", async (rootHint) => {
+    const root = await resolveWorkspaceRoot(rootHint);
+    if (!root) return;
+    const engine = await getEngine();
+
+    const picks = Object.keys(engine.TEMPLATES).map((k) => ({
+      label: k,
+      description: `.rbxcraft/templates/${k}.luau`,
+    }));
+    const selected = await vscode.window.showQuickPick(picks, {
+      placeHolder: "Pick a built-in template to eject into .rbxcraft/templates/ for customization",
+    });
+    if (!selected) return;
+
+    const { outRel, outFull } = engine.ejectTemplate(root, selected.label);
+    const doc = await vscode.workspace.openTextDocument(outFull);
+    await vscode.window.showTextDocument(doc);
+    vscode.window.showInformationMessage(`RbxCraft: Ready to customize ${outRel}.`);
+  });
+
+  // One-click Dev Terminals: Argon Serve & Storybook (rur-native)
+  const runInProjectTerminal = async (title, cmd, rootHint) => {
+    const root = await resolveWorkspaceRoot(rootHint);
+    if (!root) return;
+    const termName = `RbxCraft: ${title} (${path.basename(root)})`;
+    let term = vscode.window.terminals.find((t) => t.name === termName);
+    if (!term) {
+      term = vscode.window.createTerminal({ name: termName, cwd: root });
+    }
+    term.show(true);
+    term.sendText(cmd, true);
+  };
+
+  const cmdArgon = vscode.commands.registerCommand("rbxcraft.argonServe", (rootHint) =>
+    runInProjectTerminal("Argon", "argon serve", rootHint)
+  );
+  const cmdStorybook = vscode.commands.registerCommand("rbxcraft.storybook", (rootHint) =>
+    runInProjectTerminal("Storybook", "rur-native --rojo default.project.json", rootHint)
+  );
+
   const intelliSenseDisposables = createIntelliSenseProviders(getLiveIndexForUri);
+  const diagnosticDisposables = registerDiagnostics();
 
   // Per-root FileSystemWatchers & event hooks
   const archWatcher = vscode.workspace.createFileSystemWatcher("**/architecture.json");
@@ -601,6 +717,10 @@ function activate(context) {
     cmdAddKind,
     cmdSync,
     cmdTypes,
+    cmdAddLibs,
+    cmdEjectTpl,
+    cmdArgon,
+    cmdStorybook,
     cmdRefresh,
     archWatcher,
     srcWatcher,
@@ -608,7 +728,8 @@ function activate(context) {
     saveSub,
     editorSub,
     foldersSub,
-    ...intelliSenseDisposables
+    ...intelliSenseDisposables,
+    ...diagnosticDisposables
   );
 }
 

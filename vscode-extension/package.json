@@ -2,7 +2,7 @@
   "name": "rbxcraft-vscode",
   "displayName": "RbxCraft — Roblox Architecture & Generators",
   "description": "Laravel Artisan-style architecture scaffolder, dynamic 'Make' generators, and Argon/Rojo project.json router for Roblox",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "publisher": "royhanantariksaaa",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -32,13 +32,17 @@
     "onCommand:rbxcraft.switch",
     "onCommand:rbxcraft.make",
     "onCommand:rbxcraft.addKind",
+    "onCommand:rbxcraft.addLibraries",
+    "onCommand:rbxcraft.ejectTemplate",
+    "onCommand:rbxcraft.argonServe",
+    "onCommand:rbxcraft.storybook",
     "onCommand:rbxcraft.sync",
     "onCommand:rbxcraft.types",
     "onView:rbxcraft.explorer"
   ],
   "main": "./src/extension.js",
   "scripts": {
-    "sync-engine": "node -e \"const fs=require('fs');fs.copyFileSync('../cli/src/engine.mjs','src/engine.mjs');fs.copyFileSync('../cli/src/indexer.mjs','src/indexer.mjs')\"",
+    "sync-engine": "node -e \"const fs=require('fs');fs.copyFileSync('../cli/src/engine.mjs','src/engine.mjs');fs.copyFileSync('../cli/src/indexer.mjs','src/indexer.mjs');fs.mkdirSync('templates/libraries',{recursive:true});for(const f of fs.readdirSync('../cli/templates/libraries'))fs.copyFileSync('../cli/templates/libraries/'+f,'templates/libraries/'+f)\"",
     "package": "npm run sync-engine && npx --yes @vscode/vsce package"
   },
   "contributes": {
@@ -48,12 +52,17 @@
         "rbxcraft.autoSync": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically recompile default.project.json when .luau files in src/ are created or deleted."
+          "description": "Automatically recompile default.project.json, sourcemap.json, and CraftTypes.luau when files change."
         },
         "rbxcraft.openCreatedFile": {
           "type": "boolean",
           "default": true,
           "description": "Automatically open the first generated file in the editor after running RbxCraft: Make."
+        },
+        "rbxcraft.diagnostics": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable live Roblox security & client-server boundary warnings on .luau files."
         }
       }
     },
@@ -95,6 +104,26 @@
         "command": "rbxcraft.types",
         "title": "RbxCraft: Generate CraftTypes.luau",
         "icon": "$(symbol-interface)"
+      },
+      {
+        "command": "rbxcraft.addLibraries",
+        "title": "RbxCraft: Add Starter Libraries (UI, Net, Sync, Tween)",
+        "icon": "$(package)"
+      },
+      {
+        "command": "rbxcraft.ejectTemplate",
+        "title": "RbxCraft: Eject / Customize Template",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "rbxcraft.argonServe",
+        "title": "RbxCraft: Start Argon Serve",
+        "icon": "$(play)"
+      },
+      {
+        "command": "rbxcraft.storybook",
+        "title": "RbxCraft: Open Storybook (rur-native)",
+        "icon": "$(preview)"
       },
       {
         "command": "rbxcraft.refresh",
