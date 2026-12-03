@@ -42,16 +42,17 @@ class RbxCraftTreeProvider {
     const arch = engine.readArchitecture(root);
 
     if (!arch) {
-      const initItem = new vscode.TreeItem("Initialize Architecture...", vscode.TreeItemCollapsibleState.None);
+      const initItem = new vscode.TreeItem("Initialize Project...", vscode.TreeItemCollapsibleState.None);
       initItem.iconPath = new vscode.ThemeIcon("sparkle");
-      initItem.command = { command: "rbxcraft.init", title: "Initialize Architecture" };
+      initItem.command = { command: "rbxcraft.init", title: "Initialize Project" };
       return [initItem];
     }
 
     const items = [];
     const header = new vscode.TreeItem(`Architecture: ${arch.architecture}`, vscode.TreeItemCollapsibleState.None);
-    header.iconPath = new vscode.ThemeIcon("layers");
-    header.description = `${Object.keys(arch.kinds || {}).length} kinds`;
+    header.iconPath = new vscode.ThemeIcon("arrow-swap");
+    header.description = `${Object.keys(arch.kinds || {}).length} kinds (click to switch)`;
+    header.command = { command: "rbxcraft.switch", title: "Switch Architecture" };
     items.push(header);
 
     for (const [kind, def] of Object.entries(arch.kinds || {})) {
@@ -80,11 +81,41 @@ function activate(context) {
   const tree = new RbxCraftTreeProvider();
   vscode.window.registerTreeDataProvider("rbxcraft.explorer", tree);
 
-  // Command: Initialize Architecture
+  // Command: Initialize Project (current folder or brand-new folder)
   const cmdInit = vscode.commands.registerCommand("rbxcraft.init", async () => {
-    const root = getWorkspaceRoot();
-    if (!root) return;
     const engine = await getEngine();
+    const openFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+
+    const locationChoice = await vscode.window.showQuickPick(
+      [
+        ...(openFolder
+          ? [{ label: "Initialize in current workspace folder", description: openFolder, mode: "current" }]
+          : []),
+        { label: "Create a new project folder...", description: "Pick a parent folder & project name", mode: "new" },
+      ],
+      { placeHolder: "Where should RbxCraft initialize the new Roblox project?" }
+    );
+    if (!locationChoice) return;
+
+    let targetDir = openFolder;
+    let projectName = openFolder ? path.basename(openFolder) : "RobloxProject";
+
+    if (locationChoice.mode === "new") {
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        openLabel: "Select Parent Folder",
+      });
+      if (!picked || !picked[0]) return;
+      const enteredName = await vscode.window.showInputBox({
+        prompt: "New Roblox project folder name (e.g. my-obby-game)",
+        validateInput: (v) => (/^[A-Za-z0-9_-]+$/.test(v.trim()) ? null : "Use letters, numbers, dashes, or underscores."),
+      });
+      if (!enteredName) return;
+      projectName = enteredName.trim();
+      targetDir = path.join(picked[0].fsPath, projectName);
+    }
 
     const picks = Object.entries(engine.PRESETS).map(([key, p]) => ({
       label: p.name,
@@ -94,14 +125,63 @@ function activate(context) {
     }));
 
     const selected = await vscode.window.showQuickPick(picks, {
-      placeHolder: "Choose a Roblox architecture for this project",
+      placeHolder: "Choose a Roblox architecture for your new project",
     });
     if (!selected) return;
 
-    const arch = engine.initProject(root, selected.key);
+    const arch = engine.initProject(targetDir, selected.key, projectName);
+    if (locationChoice.mode === "new") {
+      await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(targetDir), false);
+    } else {
+      tree.refresh();
+      vscode.window.showInformationMessage(
+        `RbxCraft: Initialized "${projectName}" with "${selected.key}" (${Object.keys(arch.kinds).length} make kinds).`
+      );
+    }
+  });
+
+  // Command: Switch Architecture on existing project
+  const cmdSwitch = vscode.commands.registerCommand("rbxcraft.switch", async () => {
+    const root = getWorkspaceRoot();
+    if (!root) return;
+    const engine = await getEngine();
+    const current = engine.readArchitecture(root);
+    if (!current) {
+      vscode.window.showWarningMessage("No project initialized yet — run 'RbxCraft: Initialize Project' first.");
+      return;
+    }
+
+    const picks = Object.entries(engine.PRESETS).map(([key, p]) => ({
+      label: p.name,
+      description: key === current.architecture ? `${key} (current)` : key,
+      detail: p.description,
+      key,
+    }));
+
+    const selected = await vscode.window.showQuickPick(picks, {
+      placeHolder: `Switch architecture from "${current.architecture}" to...`,
+    });
+    if (!selected) return;
+
+    let keepCustomKinds = false;
+    const oldPresetKeys = new Set(Object.keys(engine.PRESETS[current.architecture]?.kinds || {}));
+    const hasCustom = Object.keys(current.kinds || {}).some((k) => !oldPresetKeys.has(k));
+    if (hasCustom) {
+      const keep = await vscode.window.showQuickPick(
+        [
+          { label: "Keep my custom kinds", value: true },
+          { label: "Replace with preset kinds only", value: false },
+        ],
+        { placeHolder: "You have custom kinds in architecture.json — keep them?" }
+      );
+      if (!keep) return;
+      keepCustomKinds = keep.value;
+    }
+
+    const next = engine.switchArchitecture(root, selected.key, { keepCustomKinds });
     tree.refresh();
     vscode.window.showInformationMessage(
-      `RbxCraft: Initialized "${selected.key}" (${Object.keys(arch.kinds).length} make kinds).`
+      `RbxCraft: Switched architecture to "${selected.key}" (${Object.keys(next.kinds).length} make kinds) & synced default.project.json.`
     );
   });
 
@@ -234,7 +314,7 @@ function activate(context) {
   srcWatcher.onDidCreate(autoSync);
   srcWatcher.onDidDelete(autoSync);
 
-  context.subscriptions.push(cmdInit, cmdMake, cmdAddKind, cmdSync, cmdRefresh, archWatcher, srcWatcher);
+  context.subscriptions.push(cmdInit, cmdSwitch, cmdMake, cmdAddKind, cmdSync, cmdRefresh, archWatcher, srcWatcher);
 }
 
 function deactivate() {}

@@ -11,6 +11,7 @@ import {
   compileProjectJson,
   syncProjectJson,
   initProject,
+  switchArchitecture,
   makeKind,
   addKindRule,
 } from "../src/engine.mjs";
@@ -56,7 +57,7 @@ async function cmdInit(pos, flags) {
 
   if (!chosen) {
     const rl = readline.createInterface({ input, output });
-    console.log("\nChoose a Roblox project architecture:\n");
+    console.log("\nInitialize a new Roblox project — choose an architecture:\n");
     keys.forEach((k, i) => console.log(`  [${i + 1}] ${k.padEnd(15)} — ${PRESETS[k].description}`));
     const ans = (await rl.question(`\nSelect (1-${keys.length}) [1]: `)).trim();
     rl.close();
@@ -64,7 +65,27 @@ async function cmdInit(pos, flags) {
   }
 
   const arch = initProject(root, chosen, flags.name);
-  console.log(`Initialized "${chosen}" in ${root}`);
+  console.log(`Initialized new "${chosen}" project in ${root}`);
+  console.log(`Available "make" kinds (${Object.keys(arch.kinds).length}): ${Object.keys(arch.kinds).join(", ")}`);
+}
+
+async function cmdSwitch(pos, flags) {
+  const root = getRoot(flags);
+  const current = requireArch(root);
+  const keys = Object.keys(PRESETS);
+  let chosen = pos[0];
+
+  if (!chosen) {
+    const rl = readline.createInterface({ input, output });
+    console.log(`\nCurrent architecture: ${current.architecture}\nSwitch to:\n`);
+    keys.forEach((k, i) => console.log(`  [${i + 1}] ${k.padEnd(15)} — ${PRESETS[k].description}`));
+    const ans = (await rl.question(`\nSelect (1-${keys.length}): `)).trim();
+    rl.close();
+    chosen = keys[Number(ans) - 1] || ans;
+  }
+
+  const arch = switchArchitecture(root, chosen, { keepCustomKinds: !!flags["keep-custom"] });
+  console.log(`Switched project architecture: ${current.architecture} -> ${chosen}`);
   console.log(`Available "make" kinds (${Object.keys(arch.kinds).length}): ${Object.keys(arch.kinds).join(", ")}`);
 }
 
@@ -170,8 +191,9 @@ function cmdHelp() {
 rbxcraft — Schema-driven Roblox Architecture Scaffolder & Generator
 
 Commands:
-  rbxcraft init [preset] [--dir <path>]     Choose architecture & initialize project
+  rbxcraft init [preset] [--dir <path>]     Initialize a new Roblox project with chosen architecture
                                             Presets: feature-sliced, vcs, ecs, classic, custom
+  rbxcraft switch [preset] [--keep-custom]  Switch an existing project to another architecture
   rbxcraft make [kind] [Name] [--force]     Generate files for a kind (adapts to architecture.json)
   rbxcraft add-kind [flags]                 Add a custom class/file rule to architecture.json
   rbxcraft list                             List active architecture & make kinds
@@ -186,6 +208,7 @@ async function main() {
   const rest = pos.slice(1);
 
   if (cmd === "init") return cmdInit(rest, flags);
+  if (cmd === "switch") return cmdSwitch(rest, flags);
   if (cmd === "make") return cmdMake(rest, flags);
   if (cmd === "add-kind") return cmdAddKind(flags);
   if (cmd === "list") return cmdList(flags);

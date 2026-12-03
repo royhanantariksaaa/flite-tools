@@ -12,6 +12,7 @@
     "workspaceContains:architecture.json",
     "workspaceContains:default.project.json",
     "onCommand:rbxcraft.init",
+    "onCommand:rbxcraft.switch",
     "onCommand:rbxcraft.make",
     "onCommand:rbxcraft.addKind",
     "onCommand:rbxcraft.sync",
@@ -30,8 +31,13 @@
     "commands": [
       {
         "command": "rbxcraft.init",
-        "title": "RbxCraft: Initialize Architecture",
+        "title": "RbxCraft: Initialize Project",
         "icon": "$(sparkle)"
+      },
+      {
+        "command": "rbxcraft.switch",
+        "title": "RbxCraft: Switch Architecture",
+        "icon": "$(arrow-swap)"
       },
       {
         "command": "rbxcraft.make",

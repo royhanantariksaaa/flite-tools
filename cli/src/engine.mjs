@@ -325,8 +325,42 @@ export function initProject(root, presetKey, projectName) {
   const arch = {
     architecture: presetKey,
     projectName: projectName || path.basename(root),
-    staticRoutes: preset.staticRoutes,
-    kinds: preset.kinds,
+    staticRoutes: { ...preset.staticRoutes },
+    kinds: structuredClone(preset.kinds),
+  };
+  writeArchitecture(root, arch);
+  for (const relFolder of Object.values(arch.staticRoutes || {})) {
+    fs.mkdirSync(path.join(root, relFolder), { recursive: true });
+  }
+  const gitignorePath = path.join(root, ".gitignore");
+  if (!fs.existsSync(gitignorePath)) {
+    fs.writeFileSync(gitignorePath, "sourcemap.json\n*.rbxl\n*.rbxlx\n.DS_Store\n", "utf8");
+  }
+  syncProjectJson(root, arch);
+  return arch;
+}
+
+export function switchArchitecture(root, presetKey, { keepCustomKinds = false } = {}) {
+  const preset = PRESETS[presetKey];
+  if (!preset) throw new Error(`Unknown preset "${presetKey}".`);
+  const existing = readArchitecture(root);
+  const projectName = existing?.projectName || path.basename(root);
+
+  const nextKinds = structuredClone(preset.kinds);
+  if (keepCustomKinds && existing?.kinds) {
+    const oldPresetKeys = new Set(Object.keys(PRESETS[existing.architecture]?.kinds || {}));
+    for (const [k, def] of Object.entries(existing.kinds)) {
+      if (!oldPresetKeys.has(k) && !nextKinds[k]) {
+        nextKinds[k] = structuredClone(def);
+      }
+    }
+  }
+
+  const arch = {
+    architecture: presetKey,
+    projectName,
+    staticRoutes: { ...preset.staticRoutes },
+    kinds: nextKinds,
   };
   writeArchitecture(root, arch);
   for (const relFolder of Object.values(arch.staticRoutes || {})) {

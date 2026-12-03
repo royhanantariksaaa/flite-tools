@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { initProject, makeKind, addKindRule, compileProjectJson } from "../src/engine.mjs";
+import { initProject, switchArchitecture, makeKind, addKindRule, compileProjectJson } from "../src/engine.mjs";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rbxcraft-smoke-"));
 
@@ -47,7 +47,14 @@ try {
   assert.equal(custProj.tree.ReplicatedStorage.Weapons.Excalibur.$path, "src/Weapons/Excalibur/Config.luau");
   assert.equal(custProj.tree.ServerScriptService.Weapons.Excalibur.$path, "src/Weapons/Excalibur/Hitbox.server.luau");
 
-  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom add-kind)");
+  // 4. Switch Architecture (custom -> vcs while keeping custom 'weapon' kind)
+  const switched = switchArchitecture(custRoot, "vcs", { keepCustomKinds: true });
+  assert.equal(switched.architecture, "vcs");
+  assert.equal(Object.keys(switched.kinds).length, 5); // 4 VCS kinds + kept 'weapon'
+  assert.ok(switched.kinds.weapon);
+  assert.ok(switched.kinds.service);
+
+  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom add-kind, Switch Architecture)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
