@@ -297,38 +297,65 @@ function activate(context) {
       targetDir = path.join(picked[0].fsPath, projectName);
     }
 
-    const picks = Object.entries(engine.PRESETS).map(([key, p]) => ({
-      label: p.name,
-      description: key,
-      detail: p.description,
-      key,
-    }));
+    const picks = Object.entries(engine.PRESETS)
+      .sort(([a], [b]) => (a === "flite" ? -1 : b === "flite" ? 1 : 0))
+      .map(([key, p]) => ({
+        label: p.name,
+        description: key,
+        detail: p.description,
+        key,
+      }));
 
     const selected = await vscode.window.showQuickPick(picks, {
       placeHolder: "Choose a Roblox architecture for your new project",
     });
     if (!selected) return;
 
-    const libPicks = await vscode.window.showQuickPick(
-      engine.STARTER_LIBRARIES.map((l) => ({
+    const isFlite = selected.key === "flite";
+    // Flite brings its own state replication + networking, so UI/Net/Sync default to off for the flite preset
+    // (still selectable). Tween is a hard Flite dependency.
+    const libItems = [
+      {
+        label: "Flite runtime",
+        description: "Echo + Weave + Flite (git submodules)",
+        detail: "Adds the Flite framework and its reactivity/signal dependencies. Requires git and network access.",
+        picked: isFlite,
+        isFliteRuntime: true,
+      },
+      ...engine.STARTER_LIBRARIES.map((l) => ({
         label: l.id,
         description: l.file,
         detail: l.desc,
-        picked: true,
+        picked: isFlite ? l.id === "Tween" : true,
       })),
-      {
-        canPickMany: true,
-        placeHolder: "Select starter libraries to bundle (uncheck all for a blank project)",
-      }
-    );
+    ];
+    const libPicks = await vscode.window.showQuickPick(libItems, {
+      canPickMany: true,
+      placeHolder: "Select libraries to bundle (uncheck all for a blank project)",
+    });
     if (!libPicks) return;
 
+    const wantsFlite = libPicks.some((p) => p.isFliteRuntime);
+    const starterPicks = libPicks.filter((p) => !p.isFliteRuntime);
+
     const arch = engine.initProject(targetDir, selected.key, projectName);
-    if (libPicks.length > 0) {
+    if (starterPicks.length > 0) {
       engine.installStarterLibraries(
         targetDir,
         arch,
-        libPicks.map((p) => p.label)
+        starterPicks.map((p) => p.label)
+      );
+    }
+    let depNote = "";
+    if (wantsFlite) {
+      await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: "Flite: adding runtime dependencies..." },
+        async () => {
+          const res = engine.installFliteDependencies(targetDir, arch);
+          depNote = res.errors.length
+            ? ` Dependency errors: ${res.errors.map((e) => `${e.id}: ${e.message}`).join(" | ")}.`
+            : ` Added ${res.planned.map((p) => p.id).join(", ")}. Still needed manually: Promise.`;
+        }
       );
     }
     if (locationChoice.mode === "new") {
@@ -336,7 +363,7 @@ function activate(context) {
     } else {
       refreshAll(targetDir);
       vscode.window.showInformationMessage(
-        `Flite: Initialized "${projectName}" with "${selected.key}" (${Object.keys(arch.kinds).length} kinds, ${libPicks.length} starter libs).`
+        `Flite: Initialized "${projectName}" with "${selected.key}" (${Object.keys(arch.kinds).length} kinds, ${starterPicks.length} starter libs).${depNote}`
       );
     }
   });
@@ -352,12 +379,14 @@ function activate(context) {
       return;
     }
 
-    const picks = Object.entries(engine.PRESETS).map(([key, p]) => ({
-      label: p.name,
-      description: key === current.architecture ? `${key} (current)` : key,
-      detail: p.description,
-      key,
-    }));
+    const picks = Object.entries(engine.PRESETS)
+      .sort(([a], [b]) => (a === "flite" ? -1 : b === "flite" ? 1 : 0))
+      .map(([key, p]) => ({
+        label: p.name,
+        description: key === current.architecture ? `${key} (current)` : key,
+        detail: p.description,
+        key,
+      }));
 
     const selected = await vscode.window.showQuickPick(picks, {
       placeHolder: `Switch architecture from "${current.architecture}" to...`,

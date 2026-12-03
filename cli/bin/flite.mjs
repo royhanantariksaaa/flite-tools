@@ -54,7 +54,7 @@ function requireArch(root) {
 
 async function cmdInit(pos, flags) {
   const root = getRoot(flags);
-  const keys = Object.keys(PRESETS);
+  const keys = Object.keys(PRESETS).sort((a, b) => (a === "flite" ? -1 : b === "flite" ? 1 : 0));
   let chosen = pos[0];
 
   if (!chosen) {
@@ -63,18 +63,22 @@ async function cmdInit(pos, flags) {
     keys.forEach((k, i) => console.log(`  [${i + 1}] ${k.padEnd(15)} — ${PRESETS[k].description}`));
     const ans = (await rl.question(`\nSelect (1-${keys.length}) [1]: `)).trim();
     rl.close();
-    chosen = keys[(ans ? Number(ans) - 1 : 0)] || "feature-sliced";
+    chosen = keys[(ans ? Number(ans) - 1 : 0)] || "flite";
   }
 
   const arch = initProject(root, chosen, flags.name);
   console.log(`Initialized new "${chosen}" project in ${root}`);
   console.log(`Available "make" kinds (${Object.keys(arch.kinds).length}): ${Object.keys(arch.kinds).join(", ")}`);
+  if (chosen === "flite" && !flags["no-deps"]) {
+    console.log("\nAdding Flite runtime dependencies (use --no-deps to skip)...");
+    cmdDeps({ ...flags, dir: root });
+  }
 }
 
 async function cmdSwitch(pos, flags) {
   const root = getRoot(flags);
   const current = requireArch(root);
-  const keys = Object.keys(PRESETS);
+  const keys = Object.keys(PRESETS).sort((a, b) => (a === "flite" ? -1 : b === "flite" ? 1 : 0));
   let chosen = pos[0];
   let clean = !!flags.clean;
   let backup = !!flags.backup;
