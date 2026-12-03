@@ -15,7 +15,7 @@ import {
   makeKind,
   addKindRule,
 } from "../src/engine.mjs";
-import { generateCraftTypes } from "../src/indexer.mjs";
+import { generateFliteTypes } from "../src/indexer.mjs";
 
 function parseArgs(argv) {
   const pos = [];
@@ -45,7 +45,7 @@ function getRoot(flags) {
 function requireArch(root) {
   const arch = readArchitecture(root);
   if (!arch) {
-    console.error(`No ${ARCH_FILE} found in ${root}. Run "rbxcraft init" first.`);
+    console.error(`No ${ARCH_FILE} found in ${root}. Run "flite init" first.`);
     process.exit(1);
   }
   return arch;
@@ -87,7 +87,7 @@ async function cmdSwitch(pos, flags) {
     if (!flags.clean && !flags.backup) {
       console.log("\nHow should existing src/ files be handled?");
       console.log("  [1] Keep existing src/ files");
-      console.log("  [2] Backup to .rbxcraft-backup/ & clean switch (Recommended)");
+      console.log("  [2] Backup to .flite-backup/ & clean switch (Recommended)");
       console.log("  [3] Delete src/ permanently & clean switch");
       const modeAns = (await rl.question("Select (1-3) [1]: ")).trim();
       if (modeAns === "2") backup = true;
@@ -108,7 +108,7 @@ async function cmdMake(pos, flags) {
   const arch = requireArch(root);
   const keys = Object.keys(arch.kinds || {});
   if (!keys.length) {
-    console.error(`No kinds defined in ${ARCH_FILE}. Run "rbxcraft add-kind" first.`);
+    console.error(`No kinds defined in ${ARCH_FILE}. Run "flite add-kind" first.`);
     process.exit(1);
   }
 
@@ -161,7 +161,7 @@ function cmdList(flags) {
   const keys = Object.keys(arch.kinds || {});
   console.log(`\nArchitecture: ${arch.architecture} (${keys.length} make kinds)\n`);
   for (const k of keys) {
-    console.log(`  rbxcraft make ${k} <Name>  — ${arch.kinds[k].label || ""}`);
+    console.log(`  flite make ${k} <Name>  — ${arch.kinds[k].label || ""}`);
     for (const f of arch.kinds[k].files || []) {
       console.log(`    ${f.path}  ->  ${f.target}`);
     }
@@ -173,7 +173,7 @@ function cmdDev(flags) {
   const root = getRoot(flags);
   let arch = requireArch(root);
   syncProjectJson(root, arch);
-  console.log(`[rbxcraft dev] Watching ${root} (${arch.architecture})...`);
+  console.log(`[flite dev] Watching ${root} (${arch.architecture})...`);
 
   let timer = null;
   const trigger = () => {
@@ -182,9 +182,9 @@ function cmdDev(flags) {
       try {
         arch = requireArch(root);
         syncProjectJson(root, arch);
-        console.log(`[rbxcraft dev] Recompiled default.project.json`);
+        console.log(`[flite dev] Recompiled default.project.json`);
       } catch (err) {
-        console.error(`[rbxcraft dev] Sync error:`, err.message);
+        console.error(`[flite dev] Sync error:`, err.message);
       }
     }, 150);
   };
@@ -196,24 +196,24 @@ function cmdDev(flags) {
 
   if (!flags["no-argon"]) {
     const child = spawn("argon", ["serve"], { cwd: root, stdio: "inherit", shell: true });
-    child.on("error", () => console.log(`[rbxcraft dev] argon not found on PATH; running project.json watcher only.`));
+    child.on("error", () => console.log(`[flite dev] argon not found on PATH; running project.json watcher only.`));
   }
 }
 
 function cmdHelp() {
   console.log(`
-rbxcraft — Schema-driven Roblox Architecture Scaffolder & Generator
+flite — Schema-driven Roblox Architecture Scaffolder & Generator
 
 Commands:
-  rbxcraft init [preset] [--dir <path>]     Initialize a new Roblox project with chosen architecture
+  flite init [preset] [--dir <path>]     Initialize a new Roblox project with chosen architecture
                                             Presets: feature-sliced, vcs, ecs, classic, custom
-  rbxcraft switch [preset] [--backup|--clean] [--keep-custom]  Switch architecture (keep, backup, or clear src/)
-  rbxcraft make [kind] [Name] [--force]     Generate files for a kind (adapts to architecture.json)
-  rbxcraft add-kind [flags]                 Add a custom class/file rule to architecture.json
-  rbxcraft list                             List active architecture & make kinds
-  rbxcraft sync [--dry-run]                 Compile default.project.json from architecture.json
-  rbxcraft types                            Generate src/Libraries/CraftTypes.luau from project index
-  rbxcraft dev [--no-argon]                 Watch files, auto-sync project.json, and run argon serve
+  flite switch [preset] [--backup|--clean] [--keep-custom]  Switch architecture (keep, backup, or clear src/)
+  flite make [kind] [Name] [--force]     Generate files for a kind (adapts to architecture.json)
+  flite add-kind [flags]                 Add a custom class/file rule to architecture.json
+  flite list                             List active architecture & make kinds
+  flite sync [--dry-run]                 Compile default.project.json from architecture.json
+  flite types                            Generate src/Libraries/FliteTypes.luau from project index
+  flite dev [--no-argon]                 Watch files, auto-sync project.json, and run argon serve
 `);
 }
 
@@ -231,7 +231,7 @@ async function main() {
   if (cmd === "types") {
     const root = getRoot(flags);
     const arch = requireArch(root);
-    const { outRel, idx } = generateCraftTypes(root, arch);
+    const { outRel, idx } = generateFliteTypes(root, arch);
     console.log(
       `Generated ${outRel} (${idx.cssClasses.size} CSS classes, ${idx.stores.size} stores, ${idx.tags.size} tags)`
     );
@@ -243,8 +243,8 @@ async function main() {
     if (flags["dry-run"]) console.log(JSON.stringify(compileProjectJson(root, arch), null, 2));
     else {
       syncProjectJson(root, arch);
-      generateCraftTypes(root, arch);
-      console.log(`Synced default.project.json & CraftTypes.luau (${arch.architecture})`);
+      generateFliteTypes(root, arch);
+      console.log(`Synced default.project.json & FliteTypes.luau (${arch.architecture})`);
     }
     return;
   }

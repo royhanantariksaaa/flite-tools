@@ -232,7 +232,7 @@ function createIntelliSenseProviders(getIndexForUri) {
             for (const [name, info] of map.entries()) {
               if (!info.target.startsWith("ReplicatedStorage.")) continue;
               const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Module);
-              item.detail = `RbxCraft require(${info.target})`;
+              item.detail = `Flite require(${info.target})`;
               item.documentation = new vscode.MarkdownString(
                 `Auto-require **${name}** (\`${kind}\`)\n\n\`\`\`luau\nrequire(${info.target})\n\`\`\``
               );
@@ -312,7 +312,7 @@ function createIntelliSenseProviders(getIndexForUri) {
           const info = map.get(tok.value);
           if (info) {
             const md = new vscode.MarkdownString(
-              `**RbxCraft ${kind}**: \`${info.name}\`\n\n- **File:** \`${info.rel}\`\n- **Roblox Target:** \`${info.target}\``
+              `**Flite ${kind}**: \`${info.name}\`\n\n- **File:** \`${info.rel}\`\n- **Roblox Target:** \`${info.target}\``
             );
             return new vscode.Hover(md);
           }

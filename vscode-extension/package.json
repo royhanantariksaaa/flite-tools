@@ -1,14 +1,14 @@
 {
-  "name": "rbxcraft-vscode",
-  "displayName": "RbxCraft — Roblox Architecture & Generators",
-  "description": "Laravel Artisan-style architecture scaffolder, dynamic 'Make' generators, and Argon/Rojo project.json router for Roblox",
+  "name": "flite-vscode",
+  "displayName": "Flite — Roblox Architecture, Generators & IntelliSense",
+  "description": "Official Flite VS Code extension: architecture-agnostic Roblox scaffolder, dynamic Make generators, Argon/Rojo router, and native Luau IntelliSense",
   "version": "0.4.0",
   "publisher": "royhanantariksaaa",
   "license": "MIT",
   "icon": "media/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/royhanantariksaaa/rbxcraft"
+    "url": "https://github.com/royhanantariksaaa/flite-tools"
   },
   "keywords": [
     "roblox",
@@ -28,17 +28,17 @@
     "onLanguage:luau",
     "workspaceContains:architecture.json",
     "workspaceContains:default.project.json",
-    "onCommand:rbxcraft.init",
-    "onCommand:rbxcraft.switch",
-    "onCommand:rbxcraft.make",
-    "onCommand:rbxcraft.addKind",
-    "onCommand:rbxcraft.addLibraries",
-    "onCommand:rbxcraft.ejectTemplate",
-    "onCommand:rbxcraft.argonServe",
-    "onCommand:rbxcraft.storybook",
-    "onCommand:rbxcraft.sync",
-    "onCommand:rbxcraft.types",
-    "onView:rbxcraft.explorer"
+    "onCommand:flite.init",
+    "onCommand:flite.switch",
+    "onCommand:flite.make",
+    "onCommand:flite.addKind",
+    "onCommand:flite.addLibraries",
+    "onCommand:flite.ejectTemplate",
+    "onCommand:flite.argonServe",
+    "onCommand:flite.storybook",
+    "onCommand:flite.sync",
+    "onCommand:flite.types",
+    "onView:flite.explorer"
   ],
   "main": "./src/extension.js",
   "scripts": {
@@ -47,19 +47,19 @@
   },
   "contributes": {
     "configuration": {
-      "title": "RbxCraft",
+      "title": "Flite",
       "properties": {
-        "rbxcraft.autoSync": {
+        "flite.autoSync": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically recompile default.project.json, sourcemap.json, and CraftTypes.luau when files change."
+          "description": "Automatically recompile default.project.json, sourcemap.json, and FliteTypes.luau when files change."
         },
-        "rbxcraft.openCreatedFile": {
+        "flite.openCreatedFile": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically open the first generated file in the editor after running RbxCraft: Make."
+          "description": "Automatically open the first generated file in the editor after running Flite: Make."
         },
-        "rbxcraft.diagnostics": {
+        "flite.diagnostics": {
           "type": "boolean",
           "default": true,
           "description": "Enable live Roblox security & client-server boundary warnings on .luau files."
@@ -69,71 +69,71 @@
     "views": {
       "explorer": [
         {
-          "id": "rbxcraft.explorer",
-          "name": "RbxCraft"
+          "id": "flite.explorer",
+          "name": "Flite"
         }
       ]
     },
     "commands": [
       {
-        "command": "rbxcraft.init",
-        "title": "RbxCraft: Initialize Project",
+        "command": "flite.init",
+        "title": "Flite: Initialize Project",
         "icon": "$(sparkle)"
       },
       {
-        "command": "rbxcraft.switch",
-        "title": "RbxCraft: Switch Architecture",
+        "command": "flite.switch",
+        "title": "Flite: Switch Architecture",
         "icon": "$(arrow-swap)"
       },
       {
-        "command": "rbxcraft.make",
-        "title": "RbxCraft: Make...",
+        "command": "flite.make",
+        "title": "Flite: Make...",
         "icon": "$(add)"
       },
       {
-        "command": "rbxcraft.addKind",
-        "title": "RbxCraft: Add Custom Class Kind",
+        "command": "flite.addKind",
+        "title": "Flite: Add Custom Class Kind",
         "icon": "$(symbol-class)"
       },
       {
-        "command": "rbxcraft.sync",
-        "title": "RbxCraft: Sync default.project.json",
+        "command": "flite.sync",
+        "title": "Flite: Sync default.project.json",
         "icon": "$(sync)"
       },
       {
-        "command": "rbxcraft.types",
-        "title": "RbxCraft: Generate CraftTypes.luau",
+        "command": "flite.types",
+        "title": "Flite: Generate FliteTypes.luau",
         "icon": "$(symbol-interface)"
       },
       {
-        "command": "rbxcraft.addLibraries",
-        "title": "RbxCraft: Add Starter Libraries (UI, Net, Sync, Tween)",
+        "command": "flite.addLibraries",
+        "title": "Flite: Add Starter Libraries (UI, Net, Sync, Tween)",
         "icon": "$(package)"
       },
       {
-        "command": "rbxcraft.ejectTemplate",
-        "title": "RbxCraft: Eject / Customize Template",
+        "command": "flite.ejectTemplate",
+        "title": "Flite: Eject / Customize Template",
         "icon": "$(file-code)"
       },
       {
-        "command": "rbxcraft.argonServe",
-        "title": "RbxCraft: Start Argon Serve",
+        "command": "flite.argonServe",
+        "title": "Flite: Start Argon Serve",
         "icon": "$(play)"
       },
       {
-        "command": "rbxcraft.storybook",
-        "title": "RbxCraft: Open Storybook (rur-native)",
+        "command": "flite.storybook",
+        "title": "Flite: Open Storybook (rur-native)",
         "icon": "$(preview)"
       },
       {
-        "command": "rbxcraft.refresh",
-        "title": "RbxCraft: Refresh",
+        "command": "flite.refresh",
+        "title": "Flite: Refresh",
         "icon": "$(refresh)"
       }
     ],
     "keybindings": [
       {
-        "command": "rbxcraft.make",
+        "command": "flite.make",
         "key": "ctrl+alt+m",
         "mac": "cmd+alt+m"
       }
@@ -141,28 +141,28 @@
     "menus": {
       "explorer/context": [
         {
-          "command": "rbxcraft.make",
+          "command": "flite.make",
           "group": "navigation@1"
         },
         {
-          "command": "rbxcraft.sync",
+          "command": "flite.sync",
           "group": "navigation@2"
         }
       ],
       "view/title": [
         {
-          "command": "rbxcraft.switch",
-          "when": "view == rbxcraft.explorer",
+          "command": "flite.switch",
+          "when": "view == flite.explorer",
           "group": "navigation@1"
         },
         {
-          "command": "rbxcraft.sync",
-          "when": "view == rbxcraft.explorer",
+          "command": "flite.sync",
+          "when": "view == flite.explorer",
           "group": "navigation@2"
         },
         {
-          "command": "rbxcraft.refresh",
-          "when": "view == rbxcraft.explorer",
+          "command": "flite.refresh",
+          "when": "view == flite.explorer",
           "group": "navigation@3"
         }
       ]

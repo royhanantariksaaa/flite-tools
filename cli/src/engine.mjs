@@ -1,4 +1,4 @@
-// Core schema-driven engine for rbxcraft (used by both CLI and VS Code extension)
+// Core schema-driven engine for Flite CLI & VS Code extension
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -581,7 +581,7 @@ function makeBackupFolderName(archName) {
 }
 
 export function backupProjectFiles(root, archName) {
-  const backupRoot = path.join(root, ".rbxcraft-backup");
+  const backupRoot = path.join(root, ".flite-backup");
   const backupDir = path.join(backupRoot, makeBackupFolderName(archName));
   fs.mkdirSync(backupDir, { recursive: true });
 
@@ -640,7 +640,7 @@ export function switchArchitecture(root, presetKey, { keepCustomKinds = false, c
 function resolveTemplate(root, spec) {
   if (spec.inlineTemplate) return spec.inlineTemplate;
   const tplName = spec.template || "sharedModule";
-  const customDir = path.join(root, ".rbxcraft", "templates");
+  const customDir = path.join(root, ".flite", "templates");
   for (const candidate of [tplName, `${tplName}.luau`]) {
     const p = path.join(customDir, candidate);
     if (fs.existsSync(p) && fs.statSync(p).isFile()) {
@@ -653,7 +653,7 @@ function resolveTemplate(root, spec) {
 export function ejectTemplate(root, templateName) {
   const content = TEMPLATES[templateName];
   if (!content) throw new Error(`Unknown built-in template "${templateName}".`);
-  const outRel = `.rbxcraft/templates/${templateName}.luau`;
+  const outRel = `.flite/templates/${templateName}.luau`;
   const outFull = path.join(root, outRel);
   fs.mkdirSync(path.dirname(outFull), { recursive: true });
   if (!fs.existsSync(outFull)) {

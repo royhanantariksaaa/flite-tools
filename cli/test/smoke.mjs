@@ -13,9 +13,9 @@ import {
   installStarterLibraries,
   ejectTemplate,
 } from "../src/engine.mjs";
-import { generateCraftTypes } from "../src/indexer.mjs";
+import { generateFliteTypes } from "../src/indexer.mjs";
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rbxcraft-smoke-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "flite-smoke-"));
 
 try {
   // 1. VCS (4 kinds)
@@ -74,7 +74,7 @@ try {
   assert.ok(switched.kinds.service);
   assert.ok(fs.existsSync(path.join(custRoot, "src/Weapons/Excalibur/Config.luau")));
 
-  // 5. Backup & Clean Switch Architecture (backs up src/ into .rbxcraft-backup/ and starts fresh in ECS)
+  // 5. Backup & Clean Switch Architecture (backs up src/ into .flite-backup/ and starts fresh in ECS)
   const backed = switchArchitecture(custRoot, "ecs", { backup: true });
   assert.equal(backed.architecture, "ecs");
   assert.equal(Object.keys(backed.kinds).length, 3);
@@ -82,14 +82,14 @@ try {
   assert.equal(fs.existsSync(path.join(custRoot, "src/Weapons")), false);
   assert.equal(fs.existsSync(path.join(custRoot, "src/Libraries")), true);
 
-  // 6. Project Indexer & CraftTypes.luau codegen
+  // 6. Project Indexer & FliteTypes.luau codegen
   fs.mkdirSync(path.join(vcsRoot, "src/UI"), { recursive: true });
   fs.writeFileSync(
     path.join(vcsRoot, "src/UI/Theme.luau"),
     `local Theme = UI.css({ rules = { [".hud-pill"] = { BackgroundTransparency = 0.1 }, [".title"] = { TextSize = 18 } } })\nlocal coins = Sync.playerStore("Obby_Coins", 0)\nCollectionService:GetTagged("KillBrick")\n`,
     "utf8"
   );
-  const { outFull, idx } = generateCraftTypes(vcsRoot, vcsArch);
+  const { outFull, idx } = generateFliteTypes(vcsRoot, vcsArch);
   const typesText = fs.readFileSync(outFull, "utf8");
   assert.ok(idx.cssClasses.has("hud-pill") && idx.cssClasses.has("title"));
   assert.ok(typesText.includes('export type CssClass = "hud-pill" | "title"'));
@@ -119,12 +119,12 @@ try {
   assert.equal(safeRes.arch, null);
   assert.ok(safeRes.error);
 
-  // 8. Classic preset CraftTypes.luau path & target collision warning
+  // 8. Classic preset FliteTypes.luau path & target collision warning
   const classicRoot = path.join(tmp, "classic");
   const classicArch = initProject(classicRoot, "classic");
-  const classicTypes = generateCraftTypes(classicRoot, classicArch);
-  assert.equal(classicTypes.outRel, "src/Shared/Libraries/CraftTypes.luau");
-  assert.ok(fs.existsSync(path.join(classicRoot, "src/Shared/Libraries/CraftTypes.luau")));
+  const classicTypes = generateFliteTypes(classicRoot, classicArch);
+  assert.equal(classicTypes.outRel, "src/Shared/Libraries/FliteTypes.luau");
+  assert.ok(fs.existsSync(path.join(classicRoot, "src/Shared/Libraries/FliteTypes.luau")));
 
   const colRoot = path.join(tmp, "collision");
   const colArch = initProject(colRoot, "custom");
@@ -136,7 +136,7 @@ try {
   assert.equal(colSync.collisions.length, 1);
   assert.equal(colSync.collisions[0].target, "ReplicatedStorage.Dup.Hero");
 
-  // 9. Starter Library Kit + Custom .rbxcraft/templates override
+  // 9. Starter Library Kit + Custom .flite/templates override
   const kitRoot = path.join(tmp, "kit");
   const kitArch = initProject(kitRoot, "vcs");
   const kitRes = installStarterLibraries(kitRoot, kitArch, ["UI", "Net", "Sync", "Tween"]);
@@ -150,7 +150,7 @@ try {
   const combatSrc = fs.readFileSync(path.join(kitRoot, "src/Services/CombatService.server.luau"), "utf8");
   assert.ok(combatSrc.includes("-- CUSTOM HEADER Combat"));
 
-  // 10. Flite preset + Flite unit indexer (server/client/shared, states, exposed methods, CraftTypes)
+  // 10. Flite preset + Flite unit indexer (server/client/shared, states, exposed methods, FliteTypes)
   const fliteRoot = path.join(tmp, "flite");
   const fliteArch = initProject(fliteRoot, "flite");
   makeKind(fliteRoot, fliteArch, "feature", "Coins");
@@ -158,8 +158,8 @@ try {
   assert.ok(fs.existsSync(path.join(fliteRoot, "src/Features/Coins/CoinsClient.luau")));
   assert.ok(fs.existsSync(path.join(fliteRoot, "src/Features/Coins/CoinsShared.luau")));
   syncProjectJson(fliteRoot, fliteArch);
-  const fliteSync = generateCraftTypes(fliteRoot, fliteArch);
-  const fliteTypes = fs.readFileSync(path.join(fliteRoot, "src/Libraries/CraftTypes.luau"), "utf8");
+  const fliteSync = generateFliteTypes(fliteRoot, fliteArch);
+  const fliteTypes = fs.readFileSync(path.join(fliteRoot, "src/Libraries/FliteTypes.luau"), "utf8");
   assert.ok(fliteTypes.includes('export type FliteServerName = "Coins"'));
   assert.ok(fliteTypes.includes('export type FliteClientName = "Coins"'));
   assert.ok(fliteTypes.includes('export type FliteSharedName = "Coins"'));

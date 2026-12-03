@@ -18,7 +18,7 @@ function analyzeDocument(document) {
   const fsPath = document.uri.fsPath;
   if (!fsPath.endsWith(".luau") && !fsPath.endsWith(".lua")) return [];
   // Skip bundled library internals and generated types
-  if (/[\\/](UI|Net|Sync|Tween|CraftTypes)\.luau$/i.test(fsPath)) return [];
+  if (/[\\/](UI|Net|Sync|Tween|FliteTypes)\.luau$/i.test(fsPath)) return [];
 
   const isClient = /\.client\.luau?$/i.test(fsPath);
   const diagnostics = [];
@@ -40,8 +40,8 @@ function analyzeDocument(document) {
           `Client script cannot access ${m[0]} — move shared contracts to ReplicatedStorage.`,
           vscode.DiagnosticSeverity.Error
         );
-        d.code = "rbxcraft/server-boundary";
-        d.source = "RbxCraft";
+        d.code = "flite/server-boundary";
+        d.source = "Flite";
         diagnostics.push(d);
       }
     }
@@ -56,8 +56,8 @@ function analyzeDocument(document) {
         "Net.fn() has no validate guard — pass { validate = function(...) ... end } to block exploit arguments.",
         vscode.DiagnosticSeverity.Warning
       );
-      d.code = "rbxcraft/unvalidated-net-fn";
-      d.source = "RbxCraft";
+      d.code = "flite/unvalidated-net-fn";
+      d.source = "Flite";
       diagnostics.push(d);
     }
 
@@ -71,8 +71,8 @@ function analyzeDocument(document) {
         `Use task.${mLeg[1]}() instead of deprecated global ${mLeg[1]}().`,
         vscode.DiagnosticSeverity.Warning
       );
-      d.code = "rbxcraft/legacy-wait";
-      d.source = "RbxCraft";
+      d.code = "flite/legacy-wait";
+      d.source = "Flite";
       diagnostics.push(d);
     }
 
@@ -86,8 +86,8 @@ function analyzeDocument(document) {
         "Prefer :UpdateAsync() over :SetAsync() to prevent DataStore race-condition overwrites.",
         vscode.DiagnosticSeverity.Warning
       );
-      d.code = "rbxcraft/datastore-setasync";
-      d.source = "RbxCraft";
+      d.code = "flite/datastore-setasync";
+      d.source = "Flite";
       diagnostics.push(d);
     }
   }
@@ -96,11 +96,11 @@ function analyzeDocument(document) {
 }
 
 function registerDiagnostics() {
-  const collection = vscode.languages.createDiagnosticCollection("rbxcraft");
+  const collection = vscode.languages.createDiagnosticCollection("flite");
 
   const run = (doc) => {
     if (!doc) return;
-    if (!vscode.workspace.getConfiguration("rbxcraft").get("diagnostics", true)) {
+    if (!vscode.workspace.getConfiguration("flite").get("diagnostics", true)) {
       collection.delete(doc.uri);
       return;
     }
@@ -114,7 +114,7 @@ function registerDiagnostics() {
   const saveSub = vscode.workspace.onDidSaveTextDocument(run);
   const closeSub = vscode.workspace.onDidCloseTextDocument((doc) => collection.delete(doc.uri));
   const cfgSub = vscode.workspace.onDidChangeConfiguration((e) => {
-    if (e.affectsConfiguration("rbxcraft.diagnostics")) {
+    if (e.affectsConfiguration("flite.diagnostics")) {
       for (const doc of vscode.workspace.textDocuments) run(doc);
     }
   });

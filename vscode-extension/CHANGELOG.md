@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+- Rebranded **RbxCraft** → **Flite** (`flite-tools` / `flite-vscode` / `flite` CLI).
+- Added native architecture-agnostic **Flite** preset (`Flite.server`, `Flite.client`, `Flite.shared`).
+- Added Flite project indexer & IntelliSense (`Flite.use`, `self:use`, `self:useClient`, `self:useShared`, `self:useState`, proxy `.` methods/states/signals, Hover, and `Ctrl+Click` Go-to-Definition).
+- Emits `FliteServerName`, `FliteClientName`, and `FliteSharedName` in `FliteTypes.luau`.
+
 ## 0.3.0
 - Added **Starter Library Kit** (`UI.luau`, `Net.luau`, `Sync.luau`, `Tween.luau`) bundled right inside the extension — selectable during `Initialize Project` or anytime via `RbxCraft: Add Starter Libraries`.
 - Added **Live Roblox Security & Boundary Diagnostics** (`rbxcraft.diagnostics`): real-time VS Code warnings/errors for Client→ServerScriptService access, unvalidated `Net.fn()`, legacy `wait()`/`spawn()`, and `:SetAsync()`.

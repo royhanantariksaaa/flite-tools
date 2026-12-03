@@ -1,14 +1,13 @@
-# RbxCraft for VS Code
+# Flite for VS Code
 
-**Laravel Artisan-style project scaffolding, dynamic `Make` generators, and automatic Argon/Rojo `default.project.json` routing for Roblox.**
+**The official VS Code extension for [Flite](https://github.com/royhanantariksaaa/flite-rbx) & Roblox Luau — architecture-agnostic scaffolding, dynamic `Make...` generators, Argon/Rojo routing, and native Luau IntelliSense.**
 
 ## Features
-- **Initialize Project (`RbxCraft: Initialize Project`)**: Create a new Roblox project folder (or initialize your current folder) using **Feature-Sliced**, **VCS / MVC**, **ECS**, **Classic**, or **Custom** architecture.
-- **Dynamic Make (`Ctrl+Alt+M` / `RbxCraft: Make...`)**: Automatically reads `architecture.json` and shows only the classes belonging to your architecture (e.g. 4 kinds for VCS, 2 for Feature-Sliced, or unlimited custom kinds).
-- **Switch Architecture (`RbxCraft: Switch Architecture`)**: Switch architectures safely with **Backup & clean switch** (saves old `src/` + configs to `.rbxcraft-backup/`), **Keep existing files**, or **Clean switch**, plus optional custom-kind preservation.
-- **Add Custom Class Kinds (`RbxCraft: Add Custom Class Kind`)**: Define new classes (`weapon`, `npc`, `quest`, etc.) with DataModel routing rules right from VS Code.
-- **Explorer Sidebar + Status Bar + Auto-Sync**: One-click `+ New <kind>` buttons in the Explorer sidebar, live status bar indicator, and automatic `default.project.json` recompilation on file create/delete.
 
-## Extension Settings
-- `rbxcraft.autoSync` *(default: `true`)* — Automatically recompile `default.project.json` when `.luau` files in `src/` are added or deleted.
-- `rbxcraft.openCreatedFile` *(default: `true`)* — Open the first generated file in the editor right after `RbxCraft: Make...`.
+- **Sidebar Control Panel** (`Flite` in the Explorer sidebar): Initialize projects, switch architectures (`Flite`, `Feature-Sliced`, `VCS`, `ECS`, `Classic`, `Custom`), run dynamic `Make...` (`Ctrl+Alt+M`), add custom class kinds, eject templates to `.flite/templates/`, and launch Argon Serve or Storybook in one click.
+- **Auto-Sync**: Automatically compiles `default.project.json`, `sourcemap.json`, and `FliteTypes.luau` on startup, file rename, and `.luau` save.
+- **Native Flite & Luau IntelliSense**:
+  - Autocomplete, Hover, and `Ctrl+Click` Go-to-Definition for `Flite.use(...)`, `self:use(...)`, `self:useClient(...)`, `self:useShared(...)`, `Flite.useShared(...)`, and `self:useState(...)`.
+  - Proxy member autocomplete (`unit.method`, replicated states, signals).
+  - `UI.css` `class = "..."`, `UI.Particles`, `CollectionService` tags, and direct `require(...)`.
+- **Live Security & Boundary Diagnostics**: Flags client→server boundary violations, unvalidated remote handlers, legacy `wait()`/`spawn()`, and raw `:SetAsync()` calls.

@@ -1,14 +1,14 @@
 {
-  "name": "rbxcraft",
-  "version": "0.1.0",
-  "description": "Laravel Artisan-style architecture scaffolder, generator, and Argon/Rojo router for Roblox",
+  "name": "flite-tools",
+  "version": "0.4.0",
+  "description": "Flite CLI & VS Code toolchain — architecture-agnostic Roblox scaffolder, dynamic generators, Argon/Rojo router, and Luau IntelliSense",
   "type": "module",
   "bin": {
-    "rbxcraft": "./cli/bin/rbxcraft.mjs"
+    "flite": "./cli/bin/flite.mjs"
   },
   "scripts": {
     "test": "node cli/test/smoke.mjs"
   },
-  "keywords": ["roblox", "luau", "rojo", "argon", "cli", "architecture", "scaffolding"],
+  "keywords": ["roblox", "luau", "flite", "rojo", "argon", "cli", "architecture", "scaffolding"],
   "license": "MIT"
 }
