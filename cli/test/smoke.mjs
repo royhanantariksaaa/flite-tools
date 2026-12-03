@@ -156,6 +156,9 @@ try {
   assert.ok(fs.existsSync(path.join(fliteRoot, "src/Boot/ServerBoot.server.luau")));
   assert.ok(fs.existsSync(path.join(fliteRoot, "src/Boot/ClientBoot.client.luau")));
   makeKind(fliteRoot, fliteArch, "feature", "Coins");
+  const fliteProj = fs.readFileSync(path.join(fliteRoot, "default.project.json"), "utf8");
+  assert.equal((fliteProj.match(/ServerBoot\.server\.luau/g) || []).length, 1, "ServerBoot must be mounted exactly once");
+  assert.equal((fliteProj.match(/ClientBoot\.client\.luau/g) || []).length, 1, "ClientBoot must be mounted exactly once");
   assert.ok(fs.existsSync(path.join(fliteRoot, "src/Features/Coins/CoinsServer.luau")));
   assert.ok(fs.existsSync(path.join(fliteRoot, "src/Features/Coins/CoinsClient.luau")));
   assert.ok(fs.existsSync(path.join(fliteRoot, "src/Features/Coins/CoinsShared.luau")));

@@ -281,11 +281,7 @@ export const PRESETS = {
   flite: {
     name: "Flite (Architecture-Agnostic)",
     description: "Colocated Flite.server + Flite.client + Flite.shared feature modules",
-    staticRoutes: {
-      "ReplicatedStorage.Libraries": "src/Libraries",
-      "ServerScriptService.FliteBoot": "src/Boot/ServerBoot.server.luau",
-      "StarterPlayer.StarterPlayerScripts.FliteBoot": "src/Boot/ClientBoot.client.luau",
-    },
+    staticRoutes: { "ReplicatedStorage.Libraries": "src/Libraries" },
     bootstrapFiles: [
       { path: "src/Boot/ServerBoot.server.luau", template: "fliteServerBoot" },
       { path: "src/Boot/ClientBoot.client.luau", template: "fliteClientBoot" },
