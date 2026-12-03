@@ -14,6 +14,7 @@ import {
   switchArchitecture,
   makeKind,
   addKindRule,
+  installFliteDependencies,
 } from "../src/engine.mjs";
 import { generateFliteTypes } from "../src/indexer.mjs";
 
@@ -200,6 +201,21 @@ function cmdDev(flags) {
   }
 }
 
+function cmdDeps(flags) {
+  const root = getRoot(flags);
+  const arch = requireArch(root);
+  const res = installFliteDependencies(root, arch, {
+    dryRun: !!flags["dry-run"],
+    includeOptional: !!flags["with-weavekit"],
+  });
+  for (const p of res.planned) console.log(`  ${res.dryRun ? "would run" : "added"}  ${p.cmd}`);
+  for (const s of res.skipped) console.log(`  skip     ${s.id} (${s.reason}: ${s.rel})`);
+  for (const e of res.errors) console.error(`  error    ${e.id}: ${e.message}`);
+  console.log("\nStill needed manually:");
+  for (const m of res.needsManual) console.log(`  - ${m}`);
+  if (res.errors.length) process.exit(1);
+}
+
 function cmdHelp() {
   console.log(`
 flite — Schema-driven Roblox Architecture Scaffolder & Generator
@@ -213,6 +229,7 @@ Commands:
   flite list                             List active architecture & make kinds
   flite sync [--dry-run]                 Compile default.project.json from architecture.json
   flite types                            Generate src/Libraries/FliteTypes.luau from project index
+  flite deps [--dry-run] [--with-weavekit]  Add Flite runtime deps (Echo, Weave, Flite) as git submodules
   flite dev [--no-argon]                 Watch files, auto-sync project.json, and run argon serve
 `);
 }
@@ -228,6 +245,7 @@ async function main() {
   if (cmd === "add-kind") return cmdAddKind(flags);
   if (cmd === "list") return cmdList(flags);
   if (cmd === "dev") return cmdDev(flags);
+  if (cmd === "deps") return cmdDeps(flags);
   if (cmd === "types") {
     const root = getRoot(flags);
     const arch = requireArch(root);

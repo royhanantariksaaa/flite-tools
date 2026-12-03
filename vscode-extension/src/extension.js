@@ -624,6 +624,42 @@ function activate(context) {
     vscode.window.showInformationMessage(`Flite: Ready to customize ${outRel}.`);
   });
 
+  // Add Flite runtime dependencies (Echo, Weave, Flite) as git submodules
+  const cmdInstallDeps = vscode.commands.registerCommand("flite.installDependencies", async (rootHint) => {
+    const root = await resolveWorkspaceRoot(rootHint);
+    if (!root) return;
+    const engine = await getEngine();
+    const { arch, error } = engine.readArchitectureSafe(root);
+    if (!arch) {
+      vscode.window.showErrorMessage(`Flite: ${error || "No architecture.json found — initialize a project first."}`);
+      return;
+    }
+    const plan = engine.installFliteDependencies(root, arch, { dryRun: true });
+    if (!plan.planned.length) {
+      vscode.window.showInformationMessage("Flite: Echo, Weave, and Flite are already present in your Libraries folder.");
+      return;
+    }
+    const confirm = await vscode.window.showInformationMessage(
+      `Flite will run:\n${plan.planned.map((p) => p.cmd).join("\n")}`,
+      { modal: true },
+      "Add Submodules"
+    );
+    if (confirm !== "Add Submodules") return;
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: "Flite: adding dependencies..." },
+      async () => {
+        const res = engine.installFliteDependencies(root, arch);
+        if (res.errors.length) {
+          vscode.window.showErrorMessage(`Flite: ${res.errors.map((e) => `${e.id}: ${e.message}`).join(" | ")}`);
+        } else {
+          vscode.window.showInformationMessage(
+            `Flite: added ${res.planned.map((p) => p.id).join(", ")}. Still needed manually: ${res.needsManual.join("; ")}`
+          );
+        }
+      }
+    );
+  });
+
   // One-click Dev Terminals: Argon Serve & Storybook (rur-native)
   const runInProjectTerminal = async (title, cmd, rootHint) => {
     const root = await resolveWorkspaceRoot(rootHint);
@@ -719,6 +755,7 @@ function activate(context) {
     cmdTypes,
     cmdAddLibs,
     cmdEjectTpl,
+    cmdInstallDeps,
     cmdArgon,
     cmdStorybook,
     cmdRefresh,

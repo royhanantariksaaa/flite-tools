@@ -2,6 +2,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+
+// Runtime dependencies Flite requires under ReplicatedStorage.Libraries (per flite-rbx README).
+// Promise is NOT listed: the README only says "provide Promise" without a canonical source.
+export const FLITE_DEPENDENCIES = [
+  { id: "Echo", url: "https://github.com/royhanantariksaaa/echo-rbx.git" },
+  { id: "Weave", url: "https://github.com/royhanantariksaaa/weave-rbx.git" },
+  { id: "WeaveKit", url: "https://github.com/royhanantariksaaa/weavekit-rbx.git", optional: true },
+  { id: "Flite", url: "https://github.com/royhanantariksaaa/flite-rbx.git" },
+];
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ARCH_FILE = "architecture.json";
@@ -722,6 +732,41 @@ export function getLibrariesDir(root, arch) {
   const rsRoute = arch?.staticRoutes?.ReplicatedStorage;
   if (rsRoute) return `${rsRoute.replace(/\/+$/, "")}/Libraries`;
   return "src/Libraries";
+}
+
+export function installFliteDependencies(root, arch, { dryRun = false, includeOptional = false } = {}) {
+  const libRoute = arch?.staticRoutes?.["ReplicatedStorage.Libraries"] || "src/Libraries";
+  const planned = [];
+  const skipped = [];
+  for (const dep of FLITE_DEPENDENCIES) {
+    if (dep.optional && !includeOptional) continue;
+    const rel = `${libRoute.replace(/\/+$/, "")}/${dep.id}`;
+    if (fs.existsSync(path.join(root, rel))) {
+      skipped.push({ id: dep.id, rel, reason: "already exists" });
+      continue;
+    }
+    planned.push({ id: dep.id, rel, url: dep.url, cmd: `git submodule add ${dep.url} ${rel}` });
+  }
+  const errors = [];
+  if (!dryRun && planned.length) {
+    if (!fs.existsSync(path.join(root, ".git"))) {
+      const init = spawnSync("git", ["init"], { cwd: root, encoding: "utf8" });
+      if (init.status !== 0) errors.push({ id: "git", message: (init.stderr || "git init failed").trim() });
+    }
+    if (!errors.length) {
+      for (const p of planned) {
+        const r = spawnSync("git", ["submodule", "add", p.url, p.rel], { cwd: root, encoding: "utf8" });
+        if (r.status !== 0) errors.push({ id: p.id, message: (r.stderr || "git submodule add failed").trim() });
+      }
+    }
+  }
+  const needsManual = [
+    "Promise -> ReplicatedStorage.Libraries.Promise (supply your preferred Promise library)",
+  ];
+  if (!fs.existsSync(path.join(root, libRoute, "Tween.luau"))) {
+    needsManual.push("Tween -> run the Starter Library Kit (Tween.luau) or supply your own");
+  }
+  return { planned, skipped, errors, needsManual, dryRun };
 }
 
 export function installStarterLibraries(root, arch, libIds = ["UI", "Net", "Sync", "Tween"], { force = false } = {}) {

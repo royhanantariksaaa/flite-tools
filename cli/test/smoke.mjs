@@ -12,6 +12,7 @@ import {
   readArchitectureSafe,
   installStarterLibraries,
   ejectTemplate,
+  installFliteDependencies,
 } from "../src/engine.mjs";
 import { generateFliteTypes } from "../src/indexer.mjs";
 
@@ -177,7 +178,17 @@ try {
   assert.deepEqual(coinsServer.methods[0]?.args, ["number"]);
   assert.equal(coinsShared.methods[0]?.name, "compute");
 
-  console.log("ALL SMOKE TESTS PASSED (v0.4.0: VCS, Feature-Sliced, Flite, Custom, Classic, Collisions, Starter Kit, Custom Templates)");
+  // 11. Flite dependency planner (dry-run only: no network in tests)
+  const depPlan = installFliteDependencies(fliteRoot, fliteArch, { dryRun: true });
+  assert.deepEqual(depPlan.planned.map((p) => p.id), ["Echo", "Weave", "Flite"]);
+  assert.ok(depPlan.planned[0].cmd.endsWith("src/Libraries/Echo"));
+  assert.ok(depPlan.needsManual.some((m) => m.startsWith("Promise")));
+  fs.mkdirSync(path.join(fliteRoot, "src/Libraries/Echo"), { recursive: true });
+  const depPlan2 = installFliteDependencies(fliteRoot, fliteArch, { dryRun: true });
+  assert.ok(!depPlan2.planned.some((p) => p.id === "Echo"), "existing deps must be skipped");
+  assert.equal(depPlan2.skipped[0].id, "Echo");
+
+  console.log("ALL SMOKE TESTS PASSED (v0.4.0: VCS, Feature-Sliced, Flite, Custom, Classic, Collisions, Starter Kit, Custom Templates, Flite deps)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

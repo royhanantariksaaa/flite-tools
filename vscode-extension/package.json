@@ -111,6 +111,11 @@
         "icon": "$(package)"
       },
       {
+        "command": "flite.installDependencies",
+        "title": "Flite: Add Runtime Dependencies (Echo, Weave, Flite)",
+        "icon": "$(package)"
+      },
+      {
         "command": "flite.ejectTemplate",
         "title": "Flite: Eject / Customize Template",
         "icon": "$(file-code)"
