@@ -535,10 +535,14 @@ function analyzeDocument(document, idx) {
       const fieldName = mSt[4];
       if (unit && !unit.states.some((s) => s.name === fieldName)) {
         const fieldStart = mSt.index + mSt[0].lastIndexOf(fieldName);
-        const available = unit.states.map((s) => `"${s.name}"`).join(", ") || "none";
+        const stateNames = unit.states.map((s) => s.name);
+        const sug = didYouMean(fieldName, stateNames);
+        const available = stateNames.map((s) => `"${s}"`).join(", ") || "none";
         const d = new vscode.Diagnostic(
           rangeFromOffsets(lineStarts, fieldStart, fieldStart + fieldName.length),
-          `Flite server unit "${unit.name}" has no replicated state "${fieldName}" (available: ${available}).`,
+          sug
+            ? `Flite server unit "${unit.name}" has no replicated state "${fieldName}" — did you mean "${sug}"?`
+            : `Flite server unit "${unit.name}" has no replicated state "${fieldName}" (available: ${available}).`,
           vscode.DiagnosticSeverity.Error
         );
         d.code = "flite/unknown-state";
