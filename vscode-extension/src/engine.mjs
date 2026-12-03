@@ -167,6 +167,24 @@ return Flite.shared("{{Name}}", function(self: Flite.Shared)
 \tend)
 end)
 `,
+  fliteServerBoot: `--!strict
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
+local Flite = require(ReplicatedStorage.Libraries.Flite)
+
+Flite.loadModules(ReplicatedStorage:FindFirstChild("SharedUnits"))
+Flite.loadModules(ServerScriptService:FindFirstChild("Units"))
+Flite.start()
+`,
+  fliteClientBoot: `--!strict
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Flite = require(ReplicatedStorage.Libraries.Flite)
+
+Flite.loadModules(ReplicatedStorage:FindFirstChild("SharedUnits"))
+Flite.loadModules(Players.LocalPlayer:WaitForChild("PlayerScripts"):FindFirstChild("Units"))
+Flite.start()
+`,
 };
 
 export const PRESETS = {
@@ -263,7 +281,15 @@ export const PRESETS = {
   flite: {
     name: "Flite (Architecture-Agnostic)",
     description: "Colocated Flite.server + Flite.client + Flite.shared feature modules",
-    staticRoutes: { "ReplicatedStorage.Libraries": "src/Libraries" },
+    staticRoutes: {
+      "ReplicatedStorage.Libraries": "src/Libraries",
+      "ServerScriptService.FliteBoot": "src/Boot/ServerBoot.server.luau",
+      "StarterPlayer.StarterPlayerScripts.FliteBoot": "src/Boot/ClientBoot.client.luau",
+    },
+    bootstrapFiles: [
+      { path: "src/Boot/ServerBoot.server.luau", template: "fliteServerBoot" },
+      { path: "src/Boot/ClientBoot.client.luau", template: "fliteClientBoot" },
+    ],
     kinds: {
       feature: {
         label: "Flite Feature (Server + Client + Shared units in one folder)",
@@ -562,8 +588,20 @@ export function initProject(root, presetKey, projectName) {
     kinds: structuredClone(preset.kinds),
   };
   writeArchitecture(root, arch);
-  for (const relFolder of Object.values(arch.staticRoutes || {})) {
-    fs.mkdirSync(path.join(root, relFolder), { recursive: true });
+  for (const relTarget of Object.values(arch.staticRoutes || {})) {
+    const fullTarget = path.join(root, relTarget);
+    if (/\.(luau|lua)$/i.test(relTarget)) {
+      fs.mkdirSync(path.dirname(fullTarget), { recursive: true });
+    } else {
+      fs.mkdirSync(fullTarget, { recursive: true });
+    }
+  }
+  for (const bf of preset.bootstrapFiles || []) {
+    const full = path.join(root, bf.path);
+    if (!fs.existsSync(full)) {
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, TEMPLATES[bf.template] || "", "utf8");
+    }
   }
   const gitignorePath = path.join(root, ".gitignore");
   if (!fs.existsSync(gitignorePath)) {
@@ -629,8 +667,20 @@ export function switchArchitecture(root, presetKey, { keepCustomKinds = false, c
     kinds: nextKinds,
   };
   writeArchitecture(root, arch);
-  for (const relFolder of Object.values(arch.staticRoutes || {})) {
-    fs.mkdirSync(path.join(root, relFolder), { recursive: true });
+  for (const relTarget of Object.values(arch.staticRoutes || {})) {
+    const fullTarget = path.join(root, relTarget);
+    if (/\.(luau|lua)$/i.test(relTarget)) {
+      fs.mkdirSync(path.dirname(fullTarget), { recursive: true });
+    } else {
+      fs.mkdirSync(fullTarget, { recursive: true });
+    }
+  }
+  for (const bf of preset.bootstrapFiles || []) {
+    const full = path.join(root, bf.path);
+    if (!fs.existsSync(full)) {
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, TEMPLATES[bf.template] || "", "utf8");
+    }
   }
   syncProjectJson(root, arch);
   if (backupDir) arch._backupDir = backupDir;

@@ -20,9 +20,11 @@ function analyzeDocument(document) {
   // Skip bundled library internals and generated types
   if (/[\\/](UI|Net|Sync|Tween|FliteTypes)\.luau$/i.test(fsPath)) return [];
 
-  const isClient = /\.client\.luau?$/i.test(fsPath);
+  const isClient = /(?:\.client|Client)\.luau?$/i.test(fsPath);
+  const isServer = /(?:\.server|Server)\.luau?$/i.test(fsPath);
   const diagnostics = [];
   const text = document.getText();
+  const isFliteServerFile = /\bFlite\.server\s*\(/.test(text);
   const lines = text.split(/\r?\n/);
 
   for (let i = 0; i < lines.length; i++) {
@@ -89,6 +91,53 @@ function analyzeDocument(document) {
       d.code = "flite/datastore-setasync";
       d.source = "Flite";
       diagnostics.push(d);
+    }
+
+    // 5. Flite runtime boundary mismatch (Flite.server in client file / Flite.client in server file)
+    if (isClient) {
+      const mSrv = code.match(/\bFlite\.server\s*\(/);
+      if (mSrv) {
+        const range = new vscode.Range(i, mSrv.index, i, mSrv.index + 12);
+        const d = new vscode.Diagnostic(
+          range,
+          "Flite.server() cannot run in a client file — move it to a server module.",
+          vscode.DiagnosticSeverity.Error
+        );
+        d.code = "flite/wrong-runtime-boundary";
+        d.source = "Flite";
+        diagnostics.push(d);
+      }
+    }
+    if (isServer) {
+      const mCli = code.match(/\bFlite\.client\s*\(/);
+      if (mCli) {
+        const range = new vscode.Range(i, mCli.index, i, mCli.index + 12);
+        const d = new vscode.Diagnostic(
+          range,
+          "Flite.client() cannot run in a server file — move it to a client module.",
+          vscode.DiagnosticSeverity.Error
+        );
+        d.code = "flite/wrong-runtime-boundary";
+        d.source = "Flite";
+        diagnostics.push(d);
+      }
+    }
+
+    // 6. Flite server self:expose("method", function(...)) without config/args/allow policy
+    if (isFliteServerFile) {
+      const exposeNoCfgRe = /:expose\s*\(\s*["']([^"']+)["']\s*,\s*function\s*\(/g;
+      let mExp;
+      while ((mExp = exposeNoCfgRe.exec(code)) !== null) {
+        const range = new vscode.Range(i, mExp.index, i, mExp.index + mExp[0].length);
+        const d = new vscode.Diagnostic(
+          range,
+          `Flite server expose("${mExp[1]}") has no config table — pass { args = { ... }, allow = Flite.perm.... } to validate and authorize client calls.`,
+          vscode.DiagnosticSeverity.Warning
+        );
+        d.code = "flite/unprotected-expose";
+        d.source = "Flite";
+        diagnostics.push(d);
+      }
     }
   }
 

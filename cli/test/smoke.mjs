@@ -153,6 +153,8 @@ try {
   // 10. Flite preset + Flite unit indexer (server/client/shared, states, exposed methods, FliteTypes)
   const fliteRoot = path.join(tmp, "flite");
   const fliteArch = initProject(fliteRoot, "flite");
+  assert.ok(fs.existsSync(path.join(fliteRoot, "src/Boot/ServerBoot.server.luau")));
+  assert.ok(fs.existsSync(path.join(fliteRoot, "src/Boot/ClientBoot.client.luau")));
   makeKind(fliteRoot, fliteArch, "feature", "Coins");
   assert.ok(fs.existsSync(path.join(fliteRoot, "src/Features/Coins/CoinsServer.luau")));
   assert.ok(fs.existsSync(path.join(fliteRoot, "src/Features/Coins/CoinsClient.luau")));
