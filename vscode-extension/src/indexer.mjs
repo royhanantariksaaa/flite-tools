@@ -535,16 +535,73 @@ function sanitizeLuauType(typeStr, exportedTypes) {
   return isOpt ? "any?" : "any";
 }
 
-function formatLuauMethodSig(ownerType, meth, forServer, isRemotePromise, exportedTypes) {
+const RESERVED_GENERATED_TYPES = new Set([
+  "Promise",
+  "ReactiveState",
+  "ClientSignal",
+  "TagName",
+  "FliteServerName",
+  "FliteClientName",
+  "FliteSharedName",
+  "AnyEntityName",
+  "Client",
+  "Server",
+  "Shared",
+  "Props",
+]);
+
+function collectReferencedExportedTypes(fliteUnits, exportedTypes) {
+  const needed = new Set();
+  const queue = [];
+
+  const enqueueFromTypeStr = (typeStr) => {
+    if (!typeStr) return;
+    const idRe = /\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
+    let m;
+    while ((m = idRe.exec(typeStr)) !== null) {
+      const name = m[1];
+      if (!RESERVED_GENERATED_TYPES.has(name) && exportedTypes.has(name) && !needed.has(name)) {
+        needed.add(name);
+        queue.push(name);
+      }
+    }
+  };
+
+  for (const unit of fliteUnits.values()) {
+    for (const meth of unit.methods) {
+      for (const a of meth.args || []) enqueueFromTypeStr(a);
+      for (const a of meth.serverArgs || []) enqueueFromTypeStr(a);
+    }
+  }
+
+  while (queue.length > 0) {
+    const name = queue.shift();
+    const def = exportedTypes.get(name);
+    if (!def) continue;
+    if (def.kind === "alias") enqueueFromTypeStr(def.target);
+    else if (def.kind === "table" && def.fields) {
+      for (const ft of def.fields.values()) enqueueFromTypeStr(ft);
+    }
+  }
+
+  return needed;
+}
+
+function formatLuauMethodSig(ownerType, meth, forServer, isRemotePromise, exportedTypes, allowedCustom) {
   const rawArgs = forServer && meth.serverArgs ? meth.serverArgs : meth.args || [];
   const names = meth.paramNames || [];
   const ret = isRemotePromise ? "Promise<any>" : "any";
+  const hasVararg = rawArgs.some((_, i) => names[i] === "...");
   const params = rawArgs.map((t, i) => {
     const rawName = names[i] && (!forServer || meth.args === meth.serverArgs) ? names[i] : `arg${i + 1}`;
-    const safeName = /^[A-Za-z_][A-Za-z0-9_]*$/.test(rawName) ? rawName : `arg${i + 1}`;
     if (rawName === "...") return "...any";
-    return `${safeName}: ${sanitizeLuauType(t, exportedTypes)}`;
+    const safeName = /^[A-Za-z_][A-Za-z0-9_]*$/.test(rawName) ? rawName : `arg${i + 1}`;
+    const resolvedType = sanitizeLuauType(t, allowedCustom ? new Map([...exportedTypes].filter(([k]) => allowedCustom.has(k))) : exportedTypes);
+    return `${safeName}: ${resolvedType}`;
   });
+  if (isRemotePromise && !hasVararg) {
+    params.push("cancelToken: any?");
+  }
   const paramList = params.join(", ");
   const withSelf = paramList ? `self: ${ownerType}, ${paramList}` : `self: ${ownerType}`;
   if (isRemotePromise) {
@@ -601,16 +658,18 @@ export function generateFliteTypes(root, arch) {
     ""
   );
 
-  // Forward project-level `export type` definitions so proxy signatures resolve natively in Luau LSP
-  if (idx.exportedTypes.size > 0) {
-    for (const t of [...idx.exportedTypes.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+  // Forward only project `export type` definitions actually referenced by Flite method signatures
+  const referencedTypes = collectReferencedExportedTypes(idx.fliteUnits, idx.exportedTypes);
+  if (referencedTypes.size > 0) {
+    const allowedMap = new Map([...idx.exportedTypes].filter(([k]) => referencedTypes.has(k)));
+    for (const t of [...allowedMap.values()].sort((a, b) => a.name.localeCompare(b.name))) {
       if (t.kind === "union") {
         lines.push(`export type ${t.name} = ${unionType(t.unionValues)}`);
       } else if (t.kind === "alias") {
-        lines.push(`export type ${t.name} = ${sanitizeLuauType(t.target, idx.exportedTypes)}`);
+        lines.push(`export type ${t.name} = ${sanitizeLuauType(t.target, allowedMap)}`);
       } else if (t.kind === "table") {
         const fieldLines = [...t.fields.entries()].map(
-          ([k, v]) => `\t${k}: ${sanitizeLuauType(v, idx.exportedTypes)},`
+          ([k, v]) => `\t${k}: ${sanitizeLuauType(v, allowedMap)},`
         );
         if (fieldLines.length) {
           lines.push(`export type ${t.name} = {`, ...fieldLines, "}");
@@ -663,7 +722,7 @@ export function generateFliteTypes(root, arch) {
       for (const st of u.states) proxyMembers.push(`\t${st.name}: ReactiveState<any>,`);
       for (const sig of u.signals) proxyMembers.push(`\t${sig.name}: ClientSignal,`);
       for (const m of u.methods.filter((x) => x.exposed)) {
-        proxyMembers.push(`\t${m.name}: ${formatLuauMethodSig(proxyType, m, false, true, idx.exportedTypes)},`);
+        proxyMembers.push(`\t${m.name}: ${formatLuauMethodSig(proxyType, m, false, true, idx.exportedTypes, referencedTypes)},`);
       }
       lines.push(
         proxyMembers.length ? `export type ${proxyType} = {\n${proxyMembers.join("\n")}\n}` : `export type ${proxyType} = {}`
@@ -674,7 +733,7 @@ export function generateFliteTypes(root, arch) {
       for (const st of u.states) unitMembers.push(`\t${st.name}: any,`);
       for (const sig of u.signals) unitMembers.push(`\t${sig.name}: any,`);
       for (const m of u.methods) {
-        unitMembers.push(`\t${m.name}: ${formatLuauMethodSig(unitType, m, true, false, idx.exportedTypes)},`);
+        unitMembers.push(`\t${m.name}: ${formatLuauMethodSig(unitType, m, true, false, idx.exportedTypes, referencedTypes)},`);
       }
       lines.push(
         unitMembers.length ? `export type ${unitType} = {\n${unitMembers.join("\n")}\n}` : `export type ${unitType} = {}`
@@ -685,7 +744,7 @@ export function generateFliteTypes(root, arch) {
       const id = safeIdent(u.name);
       const unitType = `${id}ClientUnit`;
       const members = u.methods.map(
-        (m) => `\t${m.name}: ${formatLuauMethodSig(unitType, m, false, false, idx.exportedTypes)},`
+        (m) => `\t${m.name}: ${formatLuauMethodSig(unitType, m, false, false, idx.exportedTypes, referencedTypes)},`
       );
       lines.push(
         members.length ? `export type ${unitType} = {\n${members.join("\n")}\n}` : `export type ${unitType} = {}`
@@ -696,7 +755,7 @@ export function generateFliteTypes(root, arch) {
       const id = safeIdent(u.name);
       const proxyType = `${id}SharedProxy`;
       const members = u.methods.map(
-        (m) => `\t${m.name}: ${formatLuauMethodSig(proxyType, m, false, true, idx.exportedTypes)},`
+        (m) => `\t${m.name}: ${formatLuauMethodSig(proxyType, m, false, true, idx.exportedTypes, referencedTypes)},`
       );
       lines.push(
         members.length ? `export type ${proxyType} = {\n${members.join("\n")}\n}` : `export type ${proxyType} = {}`
@@ -737,24 +796,24 @@ export function generateFliteTypes(root, arch) {
     const sharedExtra = [];
     if (anyUseShared) sharedExtra.push(`\tuseShared: ${anyUseShared},`);
 
-    const baseClient = hasFliteLib ? "Flite.Client & " : "";
-    const baseServer = hasFliteLib ? "Flite.Server & " : "";
-    const baseShared = hasFliteLib ? "Flite.Shared & " : "";
+    const baseClient = hasFliteLib ? " & Flite.ClientBase" : "";
+    const baseServer = hasFliteLib ? " & Flite.ServerBase" : "";
+    const baseShared = hasFliteLib ? " & Flite.SharedBase" : "";
 
     lines.push("");
     lines.push(
       clientExtra.length
-        ? `export type Client = ${baseClient}{\n${clientExtra.join("\n")}\n}`
+        ? `export type Client = {\n${clientExtra.join("\n")}\n}${baseClient}`
         : `export type Client = ${hasFliteLib ? "Flite.Client" : "any"}`
     );
     lines.push(
       serverExtra.length
-        ? `export type Server = ${baseServer}{\n${serverExtra.join("\n")}\n}`
+        ? `export type Server = {\n${serverExtra.join("\n")}\n}${baseServer}`
         : `export type Server = ${hasFliteLib ? "Flite.Server" : "any"}`
     );
     lines.push(
       sharedExtra.length
-        ? `export type Shared = ${baseShared}{\n${sharedExtra.join("\n")}\n}`
+        ? `export type Shared = {\n${sharedExtra.join("\n")}\n}${baseShared}`
         : `export type Shared = ${hasFliteLib ? "Flite.Shared" : "any"}`
     );
   }

@@ -272,7 +272,7 @@ try {
     assert.ok(richTypes.includes('export type Tab = "shop" | "inventory"'));
     assert.ok(richTypes.includes("export type ItemData = {"));
     assert.ok(richTypes.includes("export type CoinsServerProxy = {"));
-    assert.ok(richTypes.includes("update: ((self: CoinsServerProxy, amount: number) -> Promise<any>) & ((amount: number) -> Promise<any>)"));
+    assert.ok(richTypes.includes("update: ((self: CoinsServerProxy, amount: number, cancelToken: any?) -> Promise<any>) & ((amount: number, cancelToken: any?) -> Promise<any>)"));
     assert.ok(richTypes.includes("export type ShopServerProxy = {"));
     assert.ok(!richTypes.match(/export type ShopServerProxy = \{[^}]*secretGrant/), "non-exposed server method must NOT appear on Client ShopServerProxy");
     assert.ok(richTypes.match(/export type ShopServerUnit = \{[^}]*secretGrant/), "non-exposed server method MUST appear on Server ShopServerUnit");

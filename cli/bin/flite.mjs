@@ -67,6 +67,7 @@ async function cmdInit(pos, flags) {
   }
 
   const arch = initProject(root, chosen, flags.name);
+  generateFliteTypes(root, arch);
   console.log(`Initialized new Flite project (${chosen}) in ${root}`);
   console.log(`Available "make" kinds (${Object.keys(arch.kinds).length}): ${Object.keys(arch.kinds).join(", ")}`);
   if (!flags["no-deps"]) {
@@ -137,9 +138,10 @@ async function cmdMake(pos, flags) {
   }
 
   const { created, skipped } = makeKind(root, arch, kind, name, { force: !!flags.force });
+  generateFliteTypes(root, arch);
   for (const c of created) console.log(`  create ${c.relPath}  ->  ${c.target}`);
   for (const s of skipped) console.log(`  skip   ${s.relPath} (exists; use --force)`);
-  console.log(`Synced default.project.json (${arch.architecture})`);
+  console.log(`Synced default.project.json & FliteTypes.luau (${arch.architecture})`);
 }
 
 async function cmdAddKind(flags) {
