@@ -340,11 +340,18 @@ export function initProject(root, presetKey, projectName) {
   return arch;
 }
 
-export function switchArchitecture(root, presetKey, { keepCustomKinds = false } = {}) {
+export function switchArchitecture(root, presetKey, { keepCustomKinds = false, clean = false } = {}) {
   const preset = PRESETS[presetKey];
   if (!preset) throw new Error(`Unknown preset "${presetKey}".`);
   const existing = readArchitecture(root);
   const projectName = existing?.projectName || path.basename(root);
+
+  if (clean) {
+    const srcDir = path.join(root, "src");
+    if (fs.existsSync(srcDir)) {
+      fs.rmSync(srcDir, { recursive: true, force: true });
+    }
+  }
 
   const nextKinds = structuredClone(preset.kinds);
   if (keepCustomKinds && existing?.kinds) {

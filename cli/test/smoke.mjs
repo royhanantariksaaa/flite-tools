@@ -53,8 +53,16 @@ try {
   assert.equal(Object.keys(switched.kinds).length, 5); // 4 VCS kinds + kept 'weapon'
   assert.ok(switched.kinds.weapon);
   assert.ok(switched.kinds.service);
+  assert.ok(fs.existsSync(path.join(custRoot, "src/Weapons/Excalibur/Config.luau")));
 
-  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom add-kind, Switch Architecture)");
+  // 5. Clean Switch Architecture (clears src/ and starts fresh in ECS)
+  const cleaned = switchArchitecture(custRoot, "ecs", { clean: true });
+  assert.equal(cleaned.architecture, "ecs");
+  assert.equal(Object.keys(cleaned.kinds).length, 3);
+  assert.equal(fs.existsSync(path.join(custRoot, "src/Weapons")), false);
+  assert.equal(fs.existsSync(path.join(custRoot, "src/Libraries")), true);
+
+  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom add-kind, Switch & Clean Switch)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

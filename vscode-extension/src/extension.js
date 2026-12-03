@@ -163,6 +163,34 @@ function activate(context) {
     });
     if (!selected) return;
 
+    const modePick = await vscode.window.showQuickPick(
+      [
+        {
+          label: "Keep existing src/ files",
+          description: "Safe switch",
+          detail: "Updates architecture.json and default.project.json without deleting existing scripts",
+          clean: false,
+        },
+        {
+          label: "Clean switch (clear src/ folder)",
+          description: "Fresh slate",
+          detail: "Deletes src/ and scaffolds clean starter folders for the new architecture",
+          clean: true,
+        },
+      ],
+      { placeHolder: "How should RbxCraft handle existing files in src/?" }
+    );
+    if (!modePick) return;
+
+    if (modePick.clean) {
+      const confirm = await vscode.window.showWarningMessage(
+        `This will delete all files inside src/ and switch to "${selected.key}". Continue?`,
+        { modal: true },
+        "Clear src/ & Switch"
+      );
+      if (confirm !== "Clear src/ & Switch") return;
+    }
+
     let keepCustomKinds = false;
     const oldPresetKeys = new Set(Object.keys(engine.PRESETS[current.architecture]?.kinds || {}));
     const hasCustom = Object.keys(current.kinds || {}).some((k) => !oldPresetKeys.has(k));
@@ -178,10 +206,13 @@ function activate(context) {
       keepCustomKinds = keep.value;
     }
 
-    const next = engine.switchArchitecture(root, selected.key, { keepCustomKinds });
+    const next = engine.switchArchitecture(root, selected.key, {
+      keepCustomKinds,
+      clean: modePick.clean,
+    });
     tree.refresh();
     vscode.window.showInformationMessage(
-      `RbxCraft: Switched architecture to "${selected.key}" (${Object.keys(next.kinds).length} make kinds) & synced default.project.json.`
+      `RbxCraft: Switched to "${selected.key}"${modePick.clean ? " (cleared src/)" : ""} (${Object.keys(next.kinds).length} make kinds).`
     );
   });
 

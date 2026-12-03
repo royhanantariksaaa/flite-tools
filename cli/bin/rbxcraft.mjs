@@ -74,18 +74,23 @@ async function cmdSwitch(pos, flags) {
   const current = requireArch(root);
   const keys = Object.keys(PRESETS);
   let chosen = pos[0];
+  let clean = !!flags.clean;
 
   if (!chosen) {
     const rl = readline.createInterface({ input, output });
     console.log(`\nCurrent architecture: ${current.architecture}\nSwitch to:\n`);
     keys.forEach((k, i) => console.log(`  [${i + 1}] ${k.padEnd(15)} — ${PRESETS[k].description}`));
     const ans = (await rl.question(`\nSelect (1-${keys.length}): `)).trim();
-    rl.close();
     chosen = keys[Number(ans) - 1] || ans;
+    if (!flags.clean) {
+      const clearAns = (await rl.question("Clear existing src/ files for a clean switch? (y/N): ")).trim().toLowerCase();
+      clean = clearAns === "y" || clearAns === "yes";
+    }
+    rl.close();
   }
 
-  const arch = switchArchitecture(root, chosen, { keepCustomKinds: !!flags["keep-custom"] });
-  console.log(`Switched project architecture: ${current.architecture} -> ${chosen}`);
+  const arch = switchArchitecture(root, chosen, { keepCustomKinds: !!flags["keep-custom"], clean });
+  console.log(`Switched project architecture: ${current.architecture} -> ${chosen}${clean ? " (cleared src/)" : ""}`);
   console.log(`Available "make" kinds (${Object.keys(arch.kinds).length}): ${Object.keys(arch.kinds).join(", ")}`);
 }
 
@@ -193,7 +198,7 @@ rbxcraft — Schema-driven Roblox Architecture Scaffolder & Generator
 Commands:
   rbxcraft init [preset] [--dir <path>]     Initialize a new Roblox project with chosen architecture
                                             Presets: feature-sliced, vcs, ecs, classic, custom
-  rbxcraft switch [preset] [--keep-custom]  Switch an existing project to another architecture
+  rbxcraft switch [preset] [--clean] [--keep-custom]  Switch architecture (optionally clear src/)
   rbxcraft make [kind] [Name] [--force]     Generate files for a kind (adapts to architecture.json)
   rbxcraft add-kind [flags]                 Add a custom class/file rule to architecture.json
   rbxcraft list                             List active architecture & make kinds
