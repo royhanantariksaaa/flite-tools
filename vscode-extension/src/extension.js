@@ -221,21 +221,65 @@ function activate(context) {
     if (error) {
       statusBar.text = `$(warning) Flite: ${prefix}Invalid JSON`;
       statusBar.tooltip = `architecture.json in ${root} has a syntax error: ${error}`;
-      statusBar.command = "flite.refresh";
+      statusBar.command = "flite.openMenu";
       statusBar.show();
     } else if (arch) {
-      statusBar.text = `$(layers) Flite: ${prefix}${arch.architecture}`;
-      statusBar.tooltip = `Click to run Flite: Make... (${Object.keys(arch.kinds || {}).length} kinds)`;
-      statusBar.command = "flite.make";
+      statusBar.text = `$(rocket) Flite: ${prefix}${arch.architecture}`;
+      statusBar.tooltip = `Click to open Flite Menu (${Object.keys(arch.kinds || {}).length} kinds · Ctrl+Alt+F)`;
+      statusBar.command = "flite.openMenu";
       statusBar.show();
     } else {
-      statusBar.text = `$(sparkle) Flite: ${prefix}Init`;
-      statusBar.tooltip = "Click to initialize a Roblox project";
-      statusBar.command = "flite.init";
+      statusBar.text = `$(rocket) Flite`;
+      statusBar.tooltip = "Click to open Flite Menu (Ctrl+Alt+F)";
+      statusBar.command = "flite.openMenu";
       statusBar.show();
     }
   };
   updateStatusBar();
+
+  const outputChannel = vscode.window.createOutputChannel("Flite");
+  const extVersion = context.extension?.packageJSON?.version || "0.4.0";
+
+  // Command: Open Flite Menu (Argon-style grouped QuickPick)
+  const cmdOpenMenu = vscode.commands.registerCommand("flite.openMenu", async (rootHint) => {
+    const items = [
+      { label: "General", kind: vscode.QuickPickItemKind.Separator },
+      { label: "$(add) Make", description: "Generate files for an architecture kind (Ctrl+Alt+M)", cmd: "flite.make" },
+      { label: "$(sync) Sync", description: "Compile default.project.json, sourcemap.json & FliteTypes.luau", cmd: "flite.sync" },
+      { label: "$(symbol-interface) Types", description: "Regenerate FliteTypes.luau from project index", cmd: "flite.types" },
+      { label: "$(new-folder) Init", description: "Initialize a new Roblox project", cmd: "flite.init" },
+      { label: "$(arrow-swap) Switch", description: "Switch project architecture preset", cmd: "flite.switch" },
+
+      { label: "Helpers", kind: vscode.QuickPickItemKind.Separator },
+      { label: "$(symbol-class) Add Kind", description: "Add a custom class rule to architecture.json", cmd: "flite.addKind" },
+      { label: "$(file-code) Templates", description: "Eject a built-in template into .flite/templates/", cmd: "flite.ejectTemplate" },
+      { label: "$(package) Dependencies", description: "Add Echo, Weave & Flite runtime submodules + Tween", cmd: "flite.installDependencies" },
+      { label: "$(play) Argon Serve", description: "Start live sync with Roblox Studio via Argon", cmd: "flite.argonServe" },
+      { label: "$(preview) Storybook", description: "Open rur-native UI Storybook preview", cmd: "flite.storybook" },
+
+      { label: "Misc", kind: vscode.QuickPickItemKind.Separator },
+      { label: "$(question) Docs", description: "Visit Flite documentation on GitHub", action: "docs" },
+      { label: "$(output) Output", description: "Go to the Flite output channel", action: "output" },
+      { label: "$(settings-gear) Settings", description: "Make Flite your own", action: "settings" },
+    ];
+
+    const picked = await vscode.window.showQuickPick(items, {
+      title: `Flite ${extVersion}`,
+      placeHolder: "Select a Flite action...",
+      matchOnDescription: true,
+    });
+    if (!picked) return;
+
+    if (picked.cmd) {
+      await vscode.commands.executeCommand(picked.cmd, rootHint);
+    } else if (picked.action === "docs") {
+      await vscode.env.openExternal(vscode.Uri.parse("https://github.com/royhanantariksaaa/flite-rbx"));
+    } else if (picked.action === "output") {
+      outputChannel.show(true);
+    } else if (picked.action === "settings") {
+      await vscode.commands.executeCommand("workbench.action.openSettings", "@ext:royhanantariksaaa.flite-vscode");
+    }
+  });
 
   const syncRoot = async (root) => {
     if (!root) return;
@@ -245,7 +289,9 @@ function activate(context) {
     const arch = engine.readArchitecture(root);
     if (arch) {
       const { collisions } = engine.syncProjectJson(root, arch);
-      indexCache.set(root, indexer.generateFliteTypes(root, arch).idx);
+      const { idx } = indexer.generateFliteTypes(root, arch);
+      indexCache.set(root, idx);
+      outputChannel.appendLine(`[sync] ${path.basename(root)} (${arch.architecture}) — ${idx.fliteUnits.size} Flite units, ${idx.tags.size} tags`);
       if (collisions && collisions.length > 0) {
         const c = collisions[0];
         vscode.window.showWarningMessage(
@@ -783,6 +829,8 @@ function activate(context) {
 
   context.subscriptions.push(
     statusBar,
+    outputChannel,
+    cmdOpenMenu,
     cmdInit,
     cmdSwitch,
     cmdMake,

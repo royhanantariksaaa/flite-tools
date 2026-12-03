@@ -28,11 +28,13 @@
     "onLanguage:luau",
     "workspaceContains:architecture.json",
     "workspaceContains:default.project.json",
+    "onCommand:flite.openMenu",
     "onCommand:flite.init",
     "onCommand:flite.switch",
     "onCommand:flite.make",
     "onCommand:flite.addKind",
     "onCommand:flite.addLibraries",
+    "onCommand:flite.installDependencies",
     "onCommand:flite.ejectTemplate",
     "onCommand:flite.argonServe",
     "onCommand:flite.storybook",
@@ -76,6 +78,11 @@
     },
     "commands": [
       {
+        "command": "flite.openMenu",
+        "title": "Flite: Open Menu",
+        "icon": "$(rocket)"
+      },
+      {
         "command": "flite.init",
         "title": "Flite: Initialize Project",
         "icon": "$(sparkle)"
@@ -107,7 +114,7 @@
       },
       {
         "command": "flite.addLibraries",
-        "title": "Flite: Add Starter Libraries (UI, Net, Sync, Tween)",
+        "title": "Flite: Add Tween Library",
         "icon": "$(package)"
       },
       {
@@ -138,12 +145,31 @@
     ],
     "keybindings": [
       {
+        "command": "flite.openMenu",
+        "key": "ctrl+alt+f",
+        "mac": "cmd+alt+f"
+      },
+      {
         "command": "flite.make",
         "key": "ctrl+alt+m",
         "mac": "cmd+alt+m"
       }
     ],
     "menus": {
+      "commandPalette": [
+        { "command": "flite.init", "when": "false" },
+        { "command": "flite.switch", "when": "false" },
+        { "command": "flite.make", "when": "false" },
+        { "command": "flite.addKind", "when": "false" },
+        { "command": "flite.sync", "when": "false" },
+        { "command": "flite.types", "when": "false" },
+        { "command": "flite.addLibraries", "when": "false" },
+        { "command": "flite.installDependencies", "when": "false" },
+        { "command": "flite.ejectTemplate", "when": "false" },
+        { "command": "flite.argonServe", "when": "false" },
+        { "command": "flite.storybook", "when": "false" },
+        { "command": "flite.refresh", "when": "false" }
+      ],
       "explorer/context": [
         {
           "command": "flite.make",
