@@ -22,7 +22,15 @@ function walkLuau(dir, root) {
 
 function patternToRegex(pattern) {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp("^" + escaped.replace(/\\\{\\\{Name\\\}\\\}/g, "([A-Za-z_][A-Za-z0-9_]*)") + "$");
+  let seen = false;
+  const rx = escaped.replace(/\\\{\\\{Name\\\}\\\}/g, () => {
+    if (!seen) {
+      seen = true;
+      return "([A-Za-z_][A-Za-z0-9_]*)";
+    }
+    return "\\1";
+  });
+  return new RegExp("^" + rx + "$");
 }
 
 function lineOfIndex(text, idx) {
