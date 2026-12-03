@@ -1,0 +1,82 @@
+{
+  "name": "rbxcraft-vscode",
+  "displayName": "RbxCraft — Roblox Architecture & Generators",
+  "description": "Laravel Artisan-style architecture scaffolder, dynamic 'Make' generators, and Argon/Rojo project.json router for Roblox",
+  "version": "0.1.0",
+  "publisher": "royhanantariksaaa",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other", "Snippets"],
+  "activationEvents": [
+    "workspaceContains:architecture.json",
+    "workspaceContains:default.project.json",
+    "onCommand:rbxcraft.init",
+    "onCommand:rbxcraft.make",
+    "onCommand:rbxcraft.addKind",
+    "onCommand:rbxcraft.sync",
+    "onView:rbxcraft.explorer"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "views": {
+      "explorer": [
+        {
+          "id": "rbxcraft.explorer",
+          "name": "RbxCraft"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "rbxcraft.init",
+        "title": "RbxCraft: Initialize Architecture",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "rbxcraft.make",
+        "title": "RbxCraft: Make...",
+        "icon": "$(add)"
+      },
+      {
+        "command": "rbxcraft.addKind",
+        "title": "RbxCraft: Add Custom Class Kind",
+        "icon": "$(symbol-class)"
+      },
+      {
+        "command": "rbxcraft.sync",
+        "title": "RbxCraft: Sync default.project.json",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "rbxcraft.refresh",
+        "title": "RbxCraft: Refresh",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "rbxcraft.make",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rbxcraft.sync",
+          "group": "navigation@2"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "rbxcraft.sync",
+          "when": "view == rbxcraft.explorer",
+          "group": "navigation"
+        },
+        {
+          "command": "rbxcraft.refresh",
+          "when": "view == rbxcraft.explorer",
+          "group": "navigation"
+        }
+      ]
+    }
+  }
+}

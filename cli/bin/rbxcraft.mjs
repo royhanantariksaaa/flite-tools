@@ -1,0 +1,209 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline/promises";
+import { spawn } from "node:child_process";
+import { stdin as input, stdout as output } from "node:process";
+import {
+  ARCH_FILE,
+  PRESETS,
+  readArchitecture,
+  compileProjectJson,
+  syncProjectJson,
+  initProject,
+  makeKind,
+  addKindRule,
+} from "../src/engine.mjs";
+
+function parseArgs(argv) {
+  const pos = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith("--")) {
+      const key = a.slice(2);
+      const next = argv[i + 1];
+      if (next && !next.startsWith("--")) {
+        flags[key] = next;
+        i++;
+      } else {
+        flags[key] = true;
+      }
+    } else {
+      pos.push(a);
+    }
+  }
+  return { pos, flags };
+}
+
+function getRoot(flags) {
+  return path.resolve(flags.dir || process.cwd());
+}
+
+function requireArch(root) {
+  const arch = readArchitecture(root);
+  if (!arch) {
+    console.error(`No ${ARCH_FILE} found in ${root}. Run "rbxcraft init" first.`);
+    process.exit(1);
+  }
+  return arch;
+}
+
+async function cmdInit(pos, flags) {
+  const root = getRoot(flags);
+  const keys = Object.keys(PRESETS);
+  let chosen = pos[0];
+
+  if (!chosen) {
+    const rl = readline.createInterface({ input, output });
+    console.log("\nChoose a Roblox project architecture:\n");
+    keys.forEach((k, i) => console.log(`  [${i + 1}] ${k.padEnd(15)} — ${PRESETS[k].description}`));
+    const ans = (await rl.question(`\nSelect (1-${keys.length}) [1]: `)).trim();
+    rl.close();
+    chosen = keys[(ans ? Number(ans) - 1 : 0)] || "feature-sliced";
+  }
+
+  const arch = initProject(root, chosen, flags.name);
+  console.log(`Initialized "${chosen}" in ${root}`);
+  console.log(`Available "make" kinds (${Object.keys(arch.kinds).length}): ${Object.keys(arch.kinds).join(", ")}`);
+}
+
+async function cmdMake(pos, flags) {
+  const root = getRoot(flags);
+  const arch = requireArch(root);
+  const keys = Object.keys(arch.kinds || {});
+  if (!keys.length) {
+    console.error(`No kinds defined in ${ARCH_FILE}. Run "rbxcraft add-kind" first.`);
+    process.exit(1);
+  }
+
+  let kind = pos[0];
+  let name = pos[1];
+  if (!kind || !name) {
+    const rl = readline.createInterface({ input, output });
+    if (!kind) {
+      console.log(`\nArchitecture: ${arch.architecture} (${keys.length} make options)\n`);
+      keys.forEach((k, i) => console.log(`  [${i + 1}] ${k.padEnd(15)} — ${arch.kinds[k].label || ""}`));
+      const ans = (await rl.question(`\nWhat do you want to create? (1-${keys.length}): `)).trim();
+      kind = keys[Number(ans) - 1] || ans;
+    }
+    if (!arch.kinds[kind]) {
+      rl.close();
+      console.error(`Unknown kind "${kind}". Available: ${keys.join(", ")}`);
+      process.exit(1);
+    }
+    if (!name) name = (await rl.question(`Name for this ${kind}: `)).trim();
+    rl.close();
+  }
+
+  const { created, skipped } = makeKind(root, arch, kind, name, { force: !!flags.force });
+  for (const c of created) console.log(`  create ${c.relPath}  ->  ${c.target}`);
+  for (const s of skipped) console.log(`  skip   ${s.relPath} (exists; use --force)`);
+  console.log(`Synced default.project.json (${arch.architecture})`);
+}
+
+async function cmdAddKind(flags) {
+  const root = getRoot(flags);
+  const arch = requireArch(root);
+  let { name, label, path: filePath, target, template } = flags;
+
+  if (!name || !filePath || !target) {
+    const rl = readline.createInterface({ input, output });
+    name = name || (await rl.question("Kind name (e.g. weapon, npc, manager): ")).trim();
+    label = label || (await rl.question("Short description: ")).trim();
+    filePath = filePath || (await rl.question("File path pattern (use {{Name}}): ")).trim();
+    target = target || (await rl.question("Roblox DataModel target (e.g. ServerScriptService.Weapons.{{Name}}): ")).trim();
+    rl.close();
+  }
+
+  const updated = addKindRule(root, arch, { name, label, filePath, target, template });
+  console.log(`Updated kind "${name}" in ${ARCH_FILE} (total kinds: ${Object.keys(updated.kinds).length})`);
+}
+
+function cmdList(flags) {
+  const root = getRoot(flags);
+  const arch = requireArch(root);
+  const keys = Object.keys(arch.kinds || {});
+  console.log(`\nArchitecture: ${arch.architecture} (${keys.length} make kinds)\n`);
+  for (const k of keys) {
+    console.log(`  rbxcraft make ${k} <Name>  — ${arch.kinds[k].label || ""}`);
+    for (const f of arch.kinds[k].files || []) {
+      console.log(`    ${f.path}  ->  ${f.target}`);
+    }
+  }
+  console.log("");
+}
+
+function cmdDev(flags) {
+  const root = getRoot(flags);
+  let arch = requireArch(root);
+  syncProjectJson(root, arch);
+  console.log(`[rbxcraft dev] Watching ${root} (${arch.architecture})...`);
+
+  let timer = null;
+  const trigger = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      try {
+        arch = requireArch(root);
+        syncProjectJson(root, arch);
+        console.log(`[rbxcraft dev] Recompiled default.project.json`);
+      } catch (err) {
+        console.error(`[rbxcraft dev] Sync error:`, err.message);
+      }
+    }, 150);
+  };
+
+  const srcDir = path.join(root, "src");
+  fs.mkdirSync(srcDir, { recursive: true });
+  fs.watch(srcDir, { recursive: true }, trigger);
+  fs.watch(path.join(root, ARCH_FILE), trigger);
+
+  if (!flags["no-argon"]) {
+    const child = spawn("argon", ["serve"], { cwd: root, stdio: "inherit", shell: true });
+    child.on("error", () => console.log(`[rbxcraft dev] argon not found on PATH; running project.json watcher only.`));
+  }
+}
+
+function cmdHelp() {
+  console.log(`
+rbxcraft — Schema-driven Roblox Architecture Scaffolder & Generator
+
+Commands:
+  rbxcraft init [preset] [--dir <path>]     Choose architecture & initialize project
+                                            Presets: feature-sliced, vcs, ecs, classic, custom
+  rbxcraft make [kind] [Name] [--force]     Generate files for a kind (adapts to architecture.json)
+  rbxcraft add-kind [flags]                 Add a custom class/file rule to architecture.json
+  rbxcraft list                             List active architecture & make kinds
+  rbxcraft sync [--dry-run]                 Compile default.project.json from architecture.json
+  rbxcraft dev [--no-argon]                 Watch files, auto-sync project.json, and run argon serve
+`);
+}
+
+async function main() {
+  const { pos, flags } = parseArgs(process.argv.slice(2));
+  const cmd = pos[0] || "help";
+  const rest = pos.slice(1);
+
+  if (cmd === "init") return cmdInit(rest, flags);
+  if (cmd === "make") return cmdMake(rest, flags);
+  if (cmd === "add-kind") return cmdAddKind(flags);
+  if (cmd === "list") return cmdList(flags);
+  if (cmd === "dev") return cmdDev(flags);
+  if (cmd === "sync") {
+    const root = getRoot(flags);
+    const arch = requireArch(root);
+    if (flags["dry-run"]) console.log(JSON.stringify(compileProjectJson(root, arch), null, 2));
+    else {
+      syncProjectJson(root, arch);
+      console.log(`Synced default.project.json (${arch.architecture})`);
+    }
+    return;
+  }
+  cmdHelp();
+}
+
+main().catch((err) => {
+  console.error(err.message || err);
+  process.exit(1);
+});

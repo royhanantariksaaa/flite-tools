@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { initProject, makeKind, addKindRule, compileProjectJson } from "../src/engine.mjs";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rbxcraft-smoke-"));
+
+try {
+  // 1. VCS (4 kinds)
+  const vcsRoot = path.join(tmp, "vcs");
+  const vcsArch = initProject(vcsRoot, "vcs");
+  assert.equal(Object.keys(vcsArch.kinds).length, 4);
+  makeKind(vcsRoot, vcsArch, "service", "Economy");
+  makeKind(vcsRoot, vcsArch, "view", "Shop");
+  const vcsProj = compileProjectJson(vcsRoot, vcsArch);
+  assert.equal(vcsProj.tree.ServerScriptService.Services.EconomyService.$path, "src/Services/EconomyService.server.luau");
+  assert.equal(vcsProj.tree.ReplicatedStorage.Views.ShopView.$path, "src/Views/ShopView.luau");
+
+  // 2. Feature-Sliced (2 kinds, colocated)
+  const fsRoot = path.join(tmp, "fs");
+  const fsArch = initProject(fsRoot, "feature-sliced");
+  assert.equal(Object.keys(fsArch.kinds).length, 2);
+  makeKind(fsRoot, fsArch, "feature", "Obby");
+  const fsProj = compileProjectJson(fsRoot, fsArch);
+  assert.equal(fsProj.tree.ReplicatedStorage.Features.Obby.$path, "src/Features/Obby/Obby.luau");
+  assert.equal(fsProj.tree.ServerScriptService.Features.Obby.$path, "src/Features/Obby/Obby.server.luau");
+  assert.equal(fsProj.tree.StarterPlayer.StarterPlayerScripts.Features.Obby.$path, "src/Features/Obby/Obby.client.luau");
+
+  // 3. Custom + addKindRule
+  const custRoot = path.join(tmp, "custom");
+  const custArch = initProject(custRoot, "custom");
+  addKindRule(custRoot, custArch, {
+    name: "weapon",
+    label: "Weapon",
+    filePath: "src/Weapons/{{Name}}/Config.luau",
+    target: "ReplicatedStorage.Weapons.{{Name}}",
+  });
+  addKindRule(custRoot, custArch, {
+    name: "weapon",
+    filePath: "src/Weapons/{{Name}}/Hitbox.server.luau",
+    target: "ServerScriptService.Weapons.{{Name}}",
+    template: "serverScript",
+  });
+  makeKind(custRoot, custArch, "weapon", "Excalibur");
+  const custProj = compileProjectJson(custRoot, custArch);
+  assert.equal(custProj.tree.ReplicatedStorage.Weapons.Excalibur.$path, "src/Weapons/Excalibur/Config.luau");
+  assert.equal(custProj.tree.ServerScriptService.Weapons.Excalibur.$path, "src/Weapons/Excalibur/Hitbox.server.luau");
+
+  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom add-kind)");
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

@@ -1,0 +1,14 @@
+{
+  "name": "rbxcraft",
+  "version": "0.1.0",
+  "description": "Laravel Artisan-style architecture scaffolder, generator, and Argon/Rojo router for Roblox",
+  "type": "module",
+  "bin": {
+    "rbxcraft": "./cli/bin/rbxcraft.mjs"
+  },
+  "scripts": {
+    "test": "node cli/test/smoke.mjs"
+  },
+  "keywords": ["roblox", "luau", "rojo", "argon", "cli", "architecture", "scaffolding"],
+  "license": "MIT"
+}

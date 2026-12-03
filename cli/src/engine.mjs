@@ -1,0 +1,373 @@
+// Core schema-driven engine for rbxcraft (used by both CLI and VS Code extension)
+import fs from "node:fs";
+import path from "node:path";
+
+export const ARCH_FILE = "architecture.json";
+
+export const TEMPLATES = {
+  sharedModule: `--!strict
+local {{Name}} = {}
+
+return {{Name}}
+`,
+  featureContract: `--!strict
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+-- local Net = require(ReplicatedStorage.Libraries.Net)
+-- local Sync = require(ReplicatedStorage.Libraries.Sync)
+
+local {{Name}} = {}
+
+return {{Name}}
+`,
+  serverScript: `--!strict
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+print("[{{Name}}] Server initialized")
+`,
+  clientScript: `--!strict
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local player = Players.LocalPlayer
+print("[{{Name}}] Client initialized for", player.Name)
+`,
+  service: `--!strict
+local {{Name}}Service = {}
+
+function {{Name}}Service.init()
+\t-- Wire dependencies here
+end
+
+function {{Name}}Service.start()
+\tprint("[{{Name}}Service] Started")
+end
+
+{{Name}}Service.init()
+{{Name}}Service.start()
+`,
+  controller: `--!strict
+local Players = game:GetService("Players")
+
+local {{Name}}Controller = {}
+
+function {{Name}}Controller.start()
+\tprint("[{{Name}}Controller] Started for", Players.LocalPlayer.Name)
+end
+
+{{Name}}Controller.start()
+`,
+  uiView: `--!strict
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UI = require(ReplicatedStorage.Libraries.UI)
+
+export type Props = {}
+
+return function(scope: UI.Scope, _props: Props): UI.Element
+\treturn UI.Box({
+\t\tname = "{{Name}}",
+\t\tcenter = true,
+\t\twidth = 320,
+\t\theight = 180,
+\t\tbg = Color3.fromRGB(20, 26, 40),
+\t\tcorner = 14,
+\t}, {
+\t\tUI.Text({
+\t\t\ttext = "{{Name}}",
+\t\t\tcenter = true,
+\t\t\ttextSize = 20,
+\t\t\tbold = true,
+\t\t\tautoSize = Enum.AutomaticSize.XY,
+\t\t}),
+\t})
+end
+`,
+  uiStory: `--!strict
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UI = require(ReplicatedStorage.Libraries.UI)
+
+return function(target: Instance)
+\treturn UI.mount(target, { name = "{{Name}}Story" }, function(scope)
+\t\treturn UI.Text({
+\t\t\ttext = "{{Name}} Preview",
+\t\t\tcenter = true,
+\t\t\ttextSize = 22,
+\t\t\tbold = true,
+\t\t\tautoSize = Enum.AutomaticSize.XY,
+\t\t})
+\tend)
+end
+`,
+  ecsComponent: `--!strict
+export type {{Name}} = {
+\tvalue: number,
+}
+
+return function(initial: number?): {{Name}}
+\treturn { value = initial or 0 }
+end
+`,
+  ecsSystem: `--!strict
+local RunService = game:GetService("RunService")
+
+RunService.Heartbeat:Connect(function(_dt: number)
+\t-- Process entities with matching components
+end)
+`,
+};
+
+export const PRESETS = {
+  "feature-sliced": {
+    name: "Feature-Sliced",
+    description: "Colocate Shared, Server, and Client per feature folder (2 make kinds)",
+    staticRoutes: { "ReplicatedStorage.Libraries": "src/Libraries" },
+    kinds: {
+      feature: {
+        label: "Feature (Shared contract + Server + Client in one folder)",
+        files: [
+          { path: "src/Features/{{Name}}/{{Name}}.luau", target: "ReplicatedStorage.Features.{{Name}}", template: "featureContract" },
+          { path: "src/Features/{{Name}}/{{Name}}.server.luau", target: "ServerScriptService.Features.{{Name}}", template: "serverScript" },
+          { path: "src/Features/{{Name}}/{{Name}}.client.luau", target: "StarterPlayer.StarterPlayerScripts.Features.{{Name}}", template: "clientScript" },
+        ],
+      },
+      ui: {
+        label: "UI Component + Storybook Story",
+        files: [
+          { path: "src/UI/{{Name}}.luau", target: "ReplicatedStorage.UI.{{Name}}", template: "uiView" },
+          { path: "src/UI/{{Name}}.story.luau", target: "ReplicatedStorage.UI.{{Name}}_story", template: "uiStory" },
+        ],
+      },
+    },
+  },
+  vcs: {
+    name: "VCS / MVC (Services, Controllers, Views, Models)",
+    description: "Knit/Laravel-style architecture (4 make kinds)",
+    staticRoutes: { "ReplicatedStorage.Libraries": "src/Libraries" },
+    kinds: {
+      service: {
+        label: "Service (Server singleton)",
+        files: [{ path: "src/Services/{{Name}}Service.server.luau", target: "ServerScriptService.Services.{{Name}}Service", template: "service" }],
+      },
+      controller: {
+        label: "Controller (Client singleton)",
+        files: [{ path: "src/Controllers/{{Name}}Controller.client.luau", target: "StarterPlayer.StarterPlayerScripts.Controllers.{{Name}}Controller", template: "controller" }],
+      },
+      view: {
+        label: "View (UI component + Storybook story)",
+        files: [
+          { path: "src/Views/{{Name}}View.luau", target: "ReplicatedStorage.Views.{{Name}}View", template: "uiView" },
+          { path: "src/Views/{{Name}}View.story.luau", target: "ReplicatedStorage.Views.{{Name}}View_story", template: "uiStory" },
+        ],
+      },
+      model: {
+        label: "Model (Shared data/schema module)",
+        files: [{ path: "src/Models/{{Name}}Model.luau", target: "ReplicatedStorage.Models.{{Name}}Model", template: "sharedModule" }],
+      },
+    },
+  },
+  ecs: {
+    name: "ECS (Components, Server Systems, Client Systems)",
+    description: "Entity-Component-System layout (3 make kinds)",
+    staticRoutes: { "ReplicatedStorage.Libraries": "src/Libraries" },
+    kinds: {
+      component: {
+        label: "Component (Shared data struct)",
+        files: [{ path: "src/Components/{{Name}}.luau", target: "ReplicatedStorage.Components.{{Name}}", template: "ecsComponent" }],
+      },
+      system: {
+        label: "Server System (Heartbeat processor)",
+        files: [{ path: "src/Systems/{{Name}}System.server.luau", target: "ServerScriptService.Systems.{{Name}}System", template: "ecsSystem" }],
+      },
+      "client-system": {
+        label: "Client System (Local Heartbeat processor)",
+        files: [{ path: "src/Systems/{{Name}}System.client.luau", target: "StarterPlayer.StarterPlayerScripts.Systems.{{Name}}System", template: "ecsSystem" }],
+      },
+    },
+  },
+  classic: {
+    name: "Classic (Shared, Server, Client)",
+    description: "Standard 3-folder Rojo/Argon layout (3 make kinds)",
+    staticRoutes: {
+      ReplicatedStorage: "src/Shared",
+      ServerScriptService: "src/Server",
+      "StarterPlayer.StarterPlayerScripts": "src/Client",
+    },
+    kinds: {
+      shared: {
+        label: "Shared ModuleScript",
+        files: [{ path: "src/Shared/{{Name}}.luau", target: "ReplicatedStorage.{{Name}}", template: "sharedModule" }],
+      },
+      server: {
+        label: "Server Script",
+        files: [{ path: "src/Server/{{Name}}.server.luau", target: "ServerScriptService.{{Name}}", template: "serverScript" }],
+      },
+      client: {
+        label: "Client LocalScript",
+        files: [{ path: "src/Client/{{Name}}.client.luau", target: "StarterPlayer.StarterPlayerScripts.{{Name}}", template: "clientScript" }],
+      },
+    },
+  },
+  custom: {
+    name: "Custom Architecture",
+    description: "Start clean and define your own classes via 'add-kind'",
+    staticRoutes: { "ReplicatedStorage.Libraries": "src/Libraries" },
+    kinds: {
+      module: {
+        label: "Shared Module (starter kind — add more with add-kind)",
+        files: [{ path: "src/Modules/{{Name}}.luau", target: "ReplicatedStorage.Modules.{{Name}}", template: "sharedModule" }],
+      },
+    },
+  },
+};
+
+const SERVICE_CLASSES = {
+  ReplicatedStorage: "ReplicatedStorage",
+  ServerScriptService: "ServerScriptService",
+  ServerStorage: "ServerStorage",
+  StarterPlayer: "StarterPlayer",
+  StarterPlayerScripts: "StarterPlayerScripts",
+  StarterCharacterScripts: "StarterCharacterScripts",
+  StarterGui: "StarterGui",
+  Workspace: "Workspace",
+};
+
+function toPosix(p) {
+  return p.split(path.sep).join("/");
+}
+
+function walkFiles(dir, root) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === ".git" || entry.name === "node_modules") continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkFiles(full, root));
+    else out.push(toPosix(path.relative(root, full)));
+  }
+  return out;
+}
+
+function patternToRegex(pattern) {
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp("^" + escaped.replace(/\\\{\\\{Name\\\}\\\}/g, "([A-Za-z_][A-Za-z0-9_]*)") + "$");
+}
+
+function insertTreePath(tree, dotPath, fsPath) {
+  const segments = dotPath.split(".").filter(Boolean);
+  let node = tree;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const isLast = i === segments.length - 1;
+    if (!node[seg]) {
+      node[seg] = {};
+      if (SERVICE_CLASSES[seg]) node[seg].$className = SERVICE_CLASSES[seg];
+      else if (!isLast) node[seg].$className = "Folder";
+    }
+    if (isLast) node[seg].$path = fsPath;
+    else node = node[seg];
+  }
+}
+
+export function readArchitecture(root) {
+  const p = path.join(root, ARCH_FILE);
+  if (!fs.existsSync(p)) return null;
+  return JSON.parse(fs.readFileSync(p, "utf8"));
+}
+
+export function writeArchitecture(root, arch) {
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, ARCH_FILE), JSON.stringify(arch, null, 2) + "\n", "utf8");
+}
+
+export function compileProjectJson(root, arch) {
+  const tree = { $className: "DataModel" };
+
+  for (const [dotTarget, relFolder] of Object.entries(arch.staticRoutes || {})) {
+    if (fs.existsSync(path.join(root, relFolder))) {
+      insertTreePath(tree, dotTarget, relFolder);
+    }
+  }
+
+  const allFiles = walkFiles(path.join(root, "src"), root);
+  const compiledPatterns = [];
+  for (const kindDef of Object.values(arch.kinds || {})) {
+    for (const f of kindDef.files || []) {
+      compiledPatterns.push({ pattern: f.path, regex: patternToRegex(f.path), target: f.target });
+    }
+  }
+  compiledPatterns.sort((a, b) => b.pattern.length - a.pattern.length);
+
+  const staticFolders = Object.values(arch.staticRoutes || {}).map((f) => f.replace(/\/+$/, "") + "/");
+
+  for (const relFile of allFiles) {
+    if (staticFolders.some((sf) => relFile.startsWith(sf))) continue;
+    for (const rule of compiledPatterns) {
+      const m = relFile.match(rule.regex);
+      if (m) {
+        insertTreePath(tree, rule.target.replace(/\{\{Name\}\}/g, m[1]), relFile);
+        break;
+      }
+    }
+  }
+
+  return { name: arch.projectName || path.basename(root), tree };
+}
+
+export function syncProjectJson(root, arch) {
+  const proj = compileProjectJson(root, arch);
+  const target = path.join(root, "default.project.json");
+  fs.writeFileSync(target, JSON.stringify(proj, null, 2) + "\n", "utf8");
+  return { target, proj };
+}
+
+export function initProject(root, presetKey, projectName) {
+  const preset = PRESETS[presetKey];
+  if (!preset) throw new Error(`Unknown preset "${presetKey}".`);
+  const arch = {
+    architecture: presetKey,
+    projectName: projectName || path.basename(root),
+    staticRoutes: preset.staticRoutes,
+    kinds: preset.kinds,
+  };
+  writeArchitecture(root, arch);
+  for (const relFolder of Object.values(arch.staticRoutes || {})) {
+    fs.mkdirSync(path.join(root, relFolder), { recursive: true });
+  }
+  syncProjectJson(root, arch);
+  return arch;
+}
+
+export function makeKind(root, arch, kind, name, { force = false } = {}) {
+  const def = arch.kinds?.[kind];
+  if (!def) throw new Error(`Unknown kind "${kind}" for architecture "${arch.architecture}".`);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    throw new Error(`Invalid Luau identifier "${name}".`);
+  }
+
+  const created = [];
+  const skipped = [];
+  for (const spec of def.files || []) {
+    const relPath = spec.path.replace(/\{\{Name\}\}/g, name);
+    const fullPath = path.join(root, relPath);
+    const target = spec.target.replace(/\{\{Name\}\}/g, name);
+    if (fs.existsSync(fullPath) && !force) {
+      skipped.push({ relPath, fullPath, target });
+      continue;
+    }
+    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+    const tpl = spec.inlineTemplate || TEMPLATES[spec.template] || TEMPLATES.sharedModule;
+    fs.writeFileSync(fullPath, tpl.replace(/\{\{Name\}\}/g, name), "utf8");
+    created.push({ relPath, fullPath, target });
+  }
+  syncProjectJson(root, arch);
+  return { created, skipped };
+}
+
+export function addKindRule(root, arch, { name, label, filePath, target, template = "sharedModule" }) {
+  if (!arch.kinds) arch.kinds = {};
+  if (!arch.kinds[name]) {
+    arch.kinds[name] = { label: label || name, files: [] };
+  }
+  arch.kinds[name].files.push({ path: filePath, target, template });
+  writeArchitecture(root, arch);
+  return arch;
+}
