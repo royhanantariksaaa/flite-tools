@@ -323,6 +323,17 @@ export function compileProjectJson(root, arch) {
   compiledPatterns.sort((a, b) => b.pattern.length - a.pattern.length);
 
   const staticFolders = Object.values(arch.staticRoutes || {}).map((f) => f.replace(/\/+$/, "") + "/");
+  const seenTargets = new Map();
+  const collisions = [];
+
+  const recordRoute = (dotPath, relFile) => {
+    if (seenTargets.has(dotPath) && seenTargets.get(dotPath) !== relFile) {
+      collisions.push({ target: dotPath, first: seenTargets.get(dotPath), second: relFile });
+    } else {
+      seenTargets.set(dotPath, relFile);
+    }
+    insertTreePath(tree, dotPath, relFile);
+  };
 
   for (const relFile of allFiles) {
     if (!relFile.endsWith(".luau") && !relFile.endsWith(".lua")) continue;
@@ -331,7 +342,7 @@ export function compileProjectJson(root, arch) {
     for (const rule of compiledPatterns) {
       const m = relFile.match(rule.regex);
       if (m) {
-        insertTreePath(tree, rule.target.replace(/\{\{Name\}\}/g, m[1]), relFile);
+        recordRoute(rule.target.replace(/\{\{Name\}\}/g, m[1]), relFile);
         matched = true;
         break;
       }
@@ -348,11 +359,11 @@ export function compileProjectJson(root, arch) {
             ? "StarterPlayer.StarterPlayerScripts"
             : "ReplicatedStorage";
       const dotPath = [serviceRoot, ...parts, base].filter(Boolean).join(".");
-      insertTreePath(tree, dotPath, relFile);
+      recordRoute(dotPath, relFile);
     }
   }
 
-  return { name: arch.projectName || path.basename(root), tree };
+  return { name: arch.projectName || path.basename(root), tree, _collisions: collisions };
 }
 
 function classNameForLuauFile(relPath) {
@@ -440,7 +451,9 @@ export function compileSourcemapJson(root, proj) {
 }
 
 export function syncProjectJson(root, arch) {
-  const proj = compileProjectJson(root, arch);
+  const compiled = compileProjectJson(root, arch);
+  const collisions = compiled._collisions || [];
+  const proj = { name: compiled.name, tree: compiled.tree };
   const target = path.join(root, "default.project.json");
   const projChanged = writeIfChanged(target, JSON.stringify(proj, null, 2) + "\n");
 
@@ -448,7 +461,7 @@ export function syncProjectJson(root, arch) {
   const sourcemapTarget = path.join(root, "sourcemap.json");
   const mapChanged = writeIfChanged(sourcemapTarget, JSON.stringify(sourcemap, null, 2) + "\n");
 
-  return { target, proj, sourcemapTarget, sourcemap, changed: projChanged || mapChanged };
+  return { target, proj, sourcemapTarget, sourcemap, collisions, changed: projChanged || mapChanged };
 }
 
 export function initProject(root, presetKey, projectName) {

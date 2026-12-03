@@ -175,7 +175,10 @@ export function generateCraftTypes(root, arch) {
 
   lines.push("", "return {}", "");
 
-  const outRel = "src/Libraries/CraftTypes.luau";
+  const libRoute = arch?.staticRoutes?.["ReplicatedStorage.Libraries"];
+  const rsRoute = arch?.staticRoutes?.ReplicatedStorage;
+  const baseDir = libRoute ? libRoute : rsRoute ? `${rsRoute.replace(/\/+$/, "")}/Libraries` : "src/Libraries";
+  const outRel = `${baseDir.replace(/\/+$/, "")}/CraftTypes.luau`;
   const outFull = path.join(root, outRel);
   const nextContent = lines.join("\n");
   let changed = true;

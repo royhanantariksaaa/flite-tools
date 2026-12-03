@@ -221,8 +221,14 @@ function activate(context) {
     const [engine, indexer] = await Promise.all([getEngine(), getIndexer()]);
     const arch = engine.readArchitecture(root);
     if (arch) {
-      engine.syncProjectJson(root, arch);
+      const { collisions } = engine.syncProjectJson(root, arch);
       indexCache.set(root, indexer.generateCraftTypes(root, arch).idx);
+      if (collisions && collisions.length > 0) {
+        const c = collisions[0];
+        vscode.window.showWarningMessage(
+          `RbxCraft: Target collision on "${c.target}" (${c.first} vs ${c.second}). Check architecture.json.`
+        );
+      }
     }
   };
 

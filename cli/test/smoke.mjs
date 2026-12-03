@@ -117,7 +117,24 @@ try {
   assert.equal(safeRes.arch, null);
   assert.ok(safeRes.error);
 
-  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom, Switch/Backup, Indexer, Edge Cases)");
+  // 8. Classic preset CraftTypes.luau path & target collision warning
+  const classicRoot = path.join(tmp, "classic");
+  const classicArch = initProject(classicRoot, "classic");
+  const classicTypes = generateCraftTypes(classicRoot, classicArch);
+  assert.equal(classicTypes.outRel, "src/Shared/Libraries/CraftTypes.luau");
+  assert.ok(fs.existsSync(path.join(classicRoot, "src/Shared/Libraries/CraftTypes.luau")));
+
+  const colRoot = path.join(tmp, "collision");
+  const colArch = initProject(colRoot, "custom");
+  addKindRule(colRoot, colArch, { name: "a", filePath: "src/A/{{Name}}.luau", target: "ReplicatedStorage.Dup.{{Name}}" });
+  addKindRule(colRoot, colArch, { name: "b", filePath: "src/B/{{Name}}.luau", target: "ReplicatedStorage.Dup.{{Name}}" });
+  makeKind(colRoot, colArch, "a", "Hero");
+  makeKind(colRoot, colArch, "b", "Hero");
+  const colSync = syncProjectJson(colRoot, colArch);
+  assert.equal(colSync.collisions.length, 1);
+  assert.equal(colSync.collisions[0].target, "ReplicatedStorage.Dup.Hero");
+
+  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom, Classic, Collisions, Edge Cases)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
