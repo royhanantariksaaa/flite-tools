@@ -5,7 +5,7 @@ const { pathToFileURL } = require("node:url");
 let enginePromise = null;
 function getEngine() {
   if (!enginePromise) {
-    const enginePath = path.resolve(__dirname, "../../cli/src/engine.mjs");
+    const enginePath = path.resolve(__dirname, "./engine.mjs");
     enginePromise = import(pathToFileURL(enginePath).href);
   }
   return enginePromise;
@@ -80,6 +80,31 @@ class RbxCraftTreeProvider {
 function activate(context) {
   const tree = new RbxCraftTreeProvider();
   vscode.window.registerTreeDataProvider("rbxcraft.explorer", tree);
+
+  // Status Bar Badge
+  const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+  statusBar.command = "rbxcraft.make";
+  const updateStatusBar = async () => {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root) {
+      statusBar.hide();
+      return;
+    }
+    const engine = await getEngine();
+    const arch = engine.readArchitecture(root);
+    if (arch) {
+      statusBar.text = `$(layers) RbxCraft: ${arch.architecture}`;
+      statusBar.tooltip = `Click to run RbxCraft: Make... (${Object.keys(arch.kinds || {}).length} kinds)`;
+      statusBar.command = "rbxcraft.make";
+      statusBar.show();
+    } else {
+      statusBar.text = `$(sparkle) RbxCraft: Init`;
+      statusBar.tooltip = "Click to initialize a Roblox project";
+      statusBar.command = "rbxcraft.init";
+      statusBar.show();
+    }
+  };
+  updateStatusBar();
 
   // Command: Initialize Project (current folder or brand-new folder)
   const cmdInit = vscode.commands.registerCommand("rbxcraft.init", async () => {
@@ -270,7 +295,8 @@ function activate(context) {
 
     try {
       const { created, skipped } = engine.makeKind(root, arch, kind, name.trim());
-      if (created.length > 0) {
+      const openCreated = vscode.workspace.getConfiguration("rbxcraft").get("openCreatedFile", true);
+      if (openCreated && created.length > 0) {
         const doc = await vscode.workspace.openTextDocument(created[0].fullPath);
         await vscode.window.showTextDocument(doc);
       }
@@ -341,16 +367,21 @@ function activate(context) {
     vscode.window.showInformationMessage(`RbxCraft: Synced default.project.json (${arch.architecture}).`);
   });
 
-  const cmdRefresh = vscode.commands.registerCommand("rbxcraft.refresh", () => tree.refresh());
+  const refreshAll = () => {
+    tree.refresh();
+    updateStatusBar();
+  };
+  const cmdRefresh = vscode.commands.registerCommand("rbxcraft.refresh", refreshAll);
 
   // Auto-sync default.project.json when architecture.json or src/**/*.luau changes
   const archWatcher = vscode.workspace.createFileSystemWatcher("**/architecture.json");
-  archWatcher.onDidChange(() => tree.refresh());
-  archWatcher.onDidCreate(() => tree.refresh());
-  archWatcher.onDidDelete(() => tree.refresh());
+  archWatcher.onDidChange(refreshAll);
+  archWatcher.onDidCreate(refreshAll);
+  archWatcher.onDidDelete(refreshAll);
 
   const srcWatcher = vscode.workspace.createFileSystemWatcher("**/src/**/*.luau");
   const autoSync = async () => {
+    if (!vscode.workspace.getConfiguration("rbxcraft").get("autoSync", true)) return;
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!root) return;
     const engine = await getEngine();
@@ -360,7 +391,7 @@ function activate(context) {
   srcWatcher.onDidCreate(autoSync);
   srcWatcher.onDidDelete(autoSync);
 
-  context.subscriptions.push(cmdInit, cmdSwitch, cmdMake, cmdAddKind, cmdSync, cmdRefresh, archWatcher, srcWatcher);
+  context.subscriptions.push(statusBar, cmdInit, cmdSwitch, cmdMake, cmdAddKind, cmdSync, cmdRefresh, archWatcher, srcWatcher);
 }
 
 function deactivate() {}

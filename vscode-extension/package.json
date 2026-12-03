@@ -4,6 +4,21 @@
   "description": "Laravel Artisan-style architecture scaffolder, dynamic 'Make' generators, and Argon/Rojo project.json router for Roblox",
   "version": "0.1.0",
   "publisher": "royhanantariksaaa",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/royhanantariksaaa/rbxcraft"
+  },
+  "keywords": [
+    "roblox",
+    "luau",
+    "rojo",
+    "argon",
+    "architecture",
+    "generator",
+    "scaffolding"
+  ],
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -19,7 +34,26 @@
     "onView:rbxcraft.explorer"
   ],
   "main": "./src/extension.js",
+  "scripts": {
+    "sync-engine": "node -e \"require('fs').copyFileSync('../cli/src/engine.mjs', 'src/engine.mjs')\"",
+    "package": "npm run sync-engine && npx --yes @vscode/vsce package"
+  },
   "contributes": {
+    "configuration": {
+      "title": "RbxCraft",
+      "properties": {
+        "rbxcraft.autoSync": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically recompile default.project.json when .luau files in src/ are created or deleted."
+        },
+        "rbxcraft.openCreatedFile": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open the first generated file in the editor after running RbxCraft: Make."
+        }
+      }
+    },
     "views": {
       "explorer": [
         {
@@ -60,6 +94,13 @@
         "icon": "$(refresh)"
       }
     ],
+    "keybindings": [
+      {
+        "command": "rbxcraft.make",
+        "key": "ctrl+alt+m",
+        "mac": "cmd+alt+m"
+      }
+    ],
     "menus": {
       "explorer/context": [
         {
@@ -73,14 +114,19 @@
       ],
       "view/title": [
         {
+          "command": "rbxcraft.switch",
+          "when": "view == rbxcraft.explorer",
+          "group": "navigation@1"
+        },
+        {
           "command": "rbxcraft.sync",
           "when": "view == rbxcraft.explorer",
-          "group": "navigation"
+          "group": "navigation@2"
         },
         {
           "command": "rbxcraft.refresh",
           "when": "view == rbxcraft.explorer",
-          "group": "navigation"
+          "group": "navigation@3"
         }
       ]
     }

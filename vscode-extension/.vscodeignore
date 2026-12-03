@@ -1,0 +1,7 @@
+# Ignore dev/build artifacts when packaging .vsix
+.vscode/**
+.vscode-test/**
+**/*.map
+**/*.ts
+*.vsix
+node_modules/**
