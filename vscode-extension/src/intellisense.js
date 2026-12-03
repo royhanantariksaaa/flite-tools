@@ -220,6 +220,46 @@ function createIntelliSenseProviders(getIndexForUri) {
           }
         }
 
+        // C2. Autocomplete valid Flite typeof() strings inside `args = { "|" }` or `returns = { "|" }`
+        const argsTypeMatch = linePrefix.match(/\b(?:args|returns)\s*=\s*\{[^}]*["']([^"']*)$/);
+        if (argsTypeMatch) {
+          const typed = argsTypeMatch[1] || "";
+          const replaceRange = new vscode.Range(
+            position.line,
+            position.character - typed.length,
+            position.line,
+            position.character
+          );
+          const builtinTypes = [
+            "number",
+            "string",
+            "boolean",
+            "table",
+            "Instance",
+            "Player",
+            "Vector3",
+            "Vector2",
+            "CFrame",
+            "Color3",
+            "UDim2",
+            "UDim",
+            "EnumItem",
+            "buffer",
+            "any",
+          ];
+          const all = [...builtinTypes, ...(idx.exportedTypes ? [...idx.exportedTypes.keys()] : [])];
+          return all.map((t, i) => {
+            const item = new vscode.CompletionItem(t, vscode.CompletionItemKind.TypeParameter);
+            item.detail = builtinTypes.includes(t) ? "Flite typeof() validator" : "Project export type";
+            item.range = replaceRange;
+            item.insertText = t;
+            item.filterText = t;
+            item.sortText = `${i < builtinTypes.length ? "0" : "1"}_${t}`;
+            if (i === 0) item.preselect = true;
+            return item;
+          });
+        }
+
         // D. CollectionService Tags
         if (/(?:GetTagged|AddTag|HasTag|GetInstanceAddedSignal|observeTag|useTagged|getTagged|hasTag)\s*\(\s*(?:[^,"')]+,\s*)?["'][^"']*$/.test(linePrefix)) {
           const items = [];

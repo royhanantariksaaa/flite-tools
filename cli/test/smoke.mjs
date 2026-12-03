@@ -305,6 +305,49 @@ try {
       richIdx
     );
     assert.deepEqual(serverDiags.map((d) => d.code).sort(), ["flite/duplicate-unit", "flite/missing-allow"]);
+
+    // 12c. Fuzzy "Did you mean?" checks: number??, Number, int, arg=, Flite.perm.allowAlll, duplicate state, wrong-role unit, state typo
+    const typoServerSample = [
+      'return Flite.server("TypoTest", function(self)',
+      '  self:useMapState("coins", 0)',
+      '  self:useSignal("coins")',
+      '  self:expose("update", {',
+      '    args = { "number??", "Number", "int" },',
+      '    ratelimit = 1,',
+      "    allow = Flite.perm.allowAlll(),",
+      "  }, function(_self, player, a, b, c) end)",
+      "end)",
+    ].join("\n");
+    const typoServerDiags = analyzeDocument(
+      { uri: { fsPath: path.join(fliteRoot, "src/Features/Coins/TypoServer.luau") }, getText: () => typoServerSample },
+      richIdx
+    );
+    assert.deepEqual(typoServerDiags.map((d) => d.code).sort(), [
+      "flite/duplicate-member",
+      "flite/invalid-arg-type",
+      "flite/invalid-arg-type",
+      "flite/invalid-arg-type",
+      "flite/unknown-expose-key",
+      "flite/unknown-perm",
+    ]);
+    assert.ok(typoServerDiags.some((d) => d.message.includes('did you mean "number?" or "number"')));
+    assert.ok(typoServerDiags.some((d) => d.message.includes('did you mean "rateLimit"')));
+    assert.ok(typoServerDiags.some((d) => d.message.includes('did you mean "Flite.perm.allowAll"')));
+
+    const typoClientSample = [
+      'return Flite.client("TypoClient", function(self)',
+      '  self:useServer("HUD")',
+      '  self:useServer("Coin")',
+      '  self:useState("Coins", "valeu")',
+      "end)",
+    ].join("\n");
+    const typoClientDiags = analyzeDocument(
+      { uri: { fsPath: path.join(fliteRoot, "src/Features/Coins/TypoClient.luau") }, getText: () => typoClientSample },
+      richIdx
+    );
+    assert.ok(typoClientDiags.some((d) => d.message.includes('did you mean self:useClient("HUD")')));
+    assert.ok(typoClientDiags.some((d) => d.message.includes('did you mean "Coins"')));
+    assert.ok(typoClientDiags.some((d) => d.message.includes('did you mean "value"')));
   } finally {
     Module._load = origLoad;
   }
