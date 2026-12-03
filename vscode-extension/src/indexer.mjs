@@ -6,11 +6,13 @@ function toPosix(p) {
   return p.split(path.sep).join("/");
 }
 
+const SKIP_DIRS = new Set([".git", "node_modules", ".flite-backup", "Flite", "Weave", "Echo", "WeaveKit"]);
+
 function walkLuau(dir, root) {
   const out = [];
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === ".flite-backup") continue;
+    if (SKIP_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...walkLuau(full, root));
     else if (entry.name.endsWith(".luau") || entry.name.endsWith(".lua")) {
@@ -18,6 +20,13 @@ function walkLuau(dir, root) {
     }
   }
   return out;
+}
+
+function stripLuauCommentsPreserveLines(src) {
+  // Replace --[=[ ... ]=] block comments and -- line comments with spaces while preserving newlines for line numbers
+  return src
+    .replace(/--\[(=*)\[[\s\S]*?\]\1\]/g, (m) => m.replace(/[^\n]/g, " "))
+    .replace(/--[^\n]*/g, (m) => " ".repeat(m.length));
 }
 
 function patternToRegex(pattern) {
@@ -101,12 +110,13 @@ export function indexProject(root, arch) {
 
   for (const file of files) {
     if (file.rel.endsWith("FliteTypes.luau")) continue;
-    let text = "";
+    let rawText = "";
     try {
-      text = fs.readFileSync(file.full, "utf8");
+      rawText = fs.readFileSync(file.full, "utf8");
     } catch {
       continue;
     }
+    const text = stripLuauCommentsPreserveLines(rawText);
 
     let m;
     while ((m = tagRe.exec(text)) !== null) {

@@ -101,40 +101,47 @@ function createIntelliSenseProviders(getIndexForUri) {
             if (items.length) return items;
           }
 
-          // C. Proxy member completion: `coinsUnit.|` where `local coinsUnit = self:useServer("Coins")`
-          const memberMatch = linePrefix.match(/\b([A-Za-z_][A-Za-z0-9_]*)\.\s*[A-Za-z0-9_]*$/);
+          // C. Proxy member completion: `serverUnit:update` or `serverUnit.value`
+          const memberMatch = linePrefix.match(/\b([A-Za-z_][A-Za-z0-9_]*)\s*([:.])\s*[A-Za-z0-9_]*$/);
           if (memberMatch) {
+            const varName = memberMatch[1];
+            const sep = memberMatch[2];
             const docText = document.getText();
             const inServer = isServerContext(document, docText);
-            const resolved = resolveFliteVar(docText, memberMatch[1]);
+            const resolved = resolveFliteVar(docText, varName);
             const unit = resolved ? fliteUnits.get(resolved.key) : null;
             if (unit) {
               const items = [];
               for (const m of unit.methods) {
                 const item = new vscode.CompletionItem(m.name, vscode.CompletionItemKind.Method);
                 item.detail = inServer
-                  ? `(${m.args.join(", ")})  [${unit.name}]`
-                  : `(${m.args.join(", ")}) -> Promise  [${unit.name}]`;
+                  ? `(${m.args.join(", ")})  [Flite ${unit.name}]`
+                  : `(${m.args.join(", ")}) -> Promise  [Flite ${unit.name}]`;
                 item.documentation = new vscode.MarkdownString(
                   `Exposed Flite method on **${unit.name}** (\`${unit.rel}:${m.line + 1}\`)`
                 );
+                item.sortText = `0_${m.name}`;
                 items.push(item);
               }
-              for (const st of unit.states) {
-                const item = new vscode.CompletionItem(st.name, vscode.CompletionItemKind.Field);
-                item.detail = `${st.kind}  [${unit.name}]`;
-                item.documentation = new vscode.MarkdownString(
-                  `Replicated Flite state on **${unit.name}** (\`${unit.rel}:${st.line + 1}\`)`
-                );
-                items.push(item);
-              }
-              for (const sig of unit.signals) {
-                const item = new vscode.CompletionItem(sig.name, vscode.CompletionItemKind.Event);
-                item.detail = `${sig.kind}  [${unit.name}]`;
-                item.documentation = new vscode.MarkdownString(
-                  `Flite signal on **${unit.name}** (\`${unit.rel}:${sig.line + 1}\`)`
-                );
-                items.push(item);
+              if (sep === ".") {
+                for (const st of unit.states) {
+                  const item = new vscode.CompletionItem(st.name, vscode.CompletionItemKind.Field);
+                  item.detail = `${st.kind}  [Flite ${unit.name}]`;
+                  item.documentation = new vscode.MarkdownString(
+                    `Replicated Flite state on **${unit.name}** (\`${unit.rel}:${st.line + 1}\`)`
+                  );
+                  item.sortText = `1_${st.name}`;
+                  items.push(item);
+                }
+                for (const sig of unit.signals) {
+                  const item = new vscode.CompletionItem(sig.name, vscode.CompletionItemKind.Event);
+                  item.detail = `${sig.kind}  [Flite ${unit.name}]`;
+                  item.documentation = new vscode.MarkdownString(
+                    `Flite signal on **${unit.name}** (\`${unit.rel}:${sig.line + 1}\`)`
+                  );
+                  item.sortText = `2_${sig.name}`;
+                  items.push(item);
+                }
               }
               if (items.length) return items;
             }
@@ -177,6 +184,7 @@ function createIntelliSenseProviders(getIndexForUri) {
     '"',
     "'",
     ".",
+    ":",
     " "
   );
 
@@ -184,11 +192,43 @@ function createIntelliSenseProviders(getIndexForUri) {
   const hoverProvider = vscode.languages.registerHoverProvider(selector, {
     async provideHover(document, position) {
       const lineText = document.lineAt(position).text;
-      const tok = getStringTokenAt(lineText, position.character);
-      if (!tok) return undefined;
-
       const idx = await getIndexForUri(document.uri);
       if (!idx) return undefined;
+
+      // Hover on Flite proxy member: `serverUnit:update` or `serverUnit.value`
+      const wordRange = document.getWordRangeAtPosition(position, /[A-Za-z_][A-Za-z0-9_]*/);
+      if (wordRange && idx.fliteUnits && idx.fliteUnits.size > 0) {
+        const beforeWord = lineText.slice(0, wordRange.start.character);
+        const mVar = beforeWord.match(/\b([A-Za-z_][A-Za-z0-9_]*)\s*[:.]\s*$/);
+        if (mVar) {
+          const docText = document.getText();
+          const resolved = resolveFliteVar(docText, mVar[1]);
+          const unit = resolved ? idx.fliteUnits.get(resolved.key) : null;
+          if (unit) {
+            const member = document.getText(wordRange);
+            const meth = unit.methods.find((x) => x.name === member);
+            if (meth) {
+              const ret = isServerContext(document, docText) ? "" : " -> Promise";
+              return new vscode.Hover(
+                new vscode.MarkdownString(
+                  `**Flite exposed method** \`${unit.name}:${meth.name}(${meth.args.join(", ")})${ret}\`\n\nDefined in \`${unit.rel}:${meth.line + 1}\``
+                )
+              );
+            }
+            const st = unit.states.find((x) => x.name === member);
+            if (st) {
+              return new vscode.Hover(
+                new vscode.MarkdownString(
+                  `**Flite ${st.kind}** \`${unit.name}.${st.name}\`\n\nDefined in \`${unit.rel}:${st.line + 1}\``
+                )
+              );
+            }
+          }
+        }
+      }
+
+      const tok = getStringTokenAt(lineText, position.character);
+      if (!tok) return undefined;
 
       if (idx.fliteUnits && idx.fliteUnits.size > 0) {
         const stateHoverMatch = tok.beforeQuote.match(
@@ -230,11 +270,32 @@ function createIntelliSenseProviders(getIndexForUri) {
   const definitionProvider = vscode.languages.registerDefinitionProvider(selector, {
     async provideDefinition(document, position) {
       const lineText = document.lineAt(position).text;
-      const tok = getStringTokenAt(lineText, position.character);
-      if (!tok) return undefined;
-
       const idx = await getIndexForUri(document.uri);
       if (!idx) return undefined;
+
+      // Go-to-Definition for Flite proxy member: `serverUnit:update` or `serverUnit.value`
+      const wordRange = document.getWordRangeAtPosition(position, /[A-Za-z_][A-Za-z0-9_]*/);
+      if (wordRange && idx.fliteUnits && idx.fliteUnits.size > 0) {
+        const beforeWord = lineText.slice(0, wordRange.start.character);
+        const mVar = beforeWord.match(/\b([A-Za-z_][A-Za-z0-9_]*)\s*[:.]\s*$/);
+        if (mVar) {
+          const resolved = resolveFliteVar(document.getText(), mVar[1]);
+          const unit = resolved ? idx.fliteUnits.get(resolved.key) : null;
+          if (unit) {
+            const member = document.getText(wordRange);
+            const found =
+              unit.methods.find((x) => x.name === member) ||
+              unit.states.find((x) => x.name === member) ||
+              unit.signals.find((x) => x.name === member);
+            if (found) {
+              return new vscode.Location(vscode.Uri.file(unit.full), new vscode.Position(found.line, 0));
+            }
+          }
+        }
+      }
+
+      const tok = getStringTokenAt(lineText, position.character);
+      if (!tok) return undefined;
 
       if (idx.fliteUnits && idx.fliteUnits.size > 0) {
         const stateDefMatch = tok.beforeQuote.match(
