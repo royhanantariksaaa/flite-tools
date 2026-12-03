@@ -267,15 +267,33 @@ function insertTreePath(tree, dotPath, fsPath) {
   }
 }
 
-export function readArchitecture(root) {
+function writeIfChanged(filePath, content) {
+  if (fs.existsSync(filePath)) {
+    try {
+      if (fs.readFileSync(filePath, "utf8") === content) return false;
+    } catch {}
+  }
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content, "utf8");
+  return true;
+}
+
+export function readArchitectureSafe(root) {
   const p = path.join(root, ARCH_FILE);
-  if (!fs.existsSync(p)) return null;
-  return JSON.parse(fs.readFileSync(p, "utf8"));
+  if (!fs.existsSync(p)) return { arch: null, error: null };
+  try {
+    return { arch: JSON.parse(fs.readFileSync(p, "utf8")), error: null };
+  } catch (err) {
+    return { arch: null, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function readArchitecture(root) {
+  return readArchitectureSafe(root).arch;
 }
 
 export function writeArchitecture(root, arch) {
-  fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(path.join(root, ARCH_FILE), JSON.stringify(arch, null, 2) + "\n", "utf8");
+  writeIfChanged(path.join(root, ARCH_FILE), JSON.stringify(arch, null, 2) + "\n");
 }
 
 export function compileProjectJson(root, arch) {
@@ -299,13 +317,30 @@ export function compileProjectJson(root, arch) {
   const staticFolders = Object.values(arch.staticRoutes || {}).map((f) => f.replace(/\/+$/, "") + "/");
 
   for (const relFile of allFiles) {
+    if (!relFile.endsWith(".luau") && !relFile.endsWith(".lua")) continue;
     if (staticFolders.some((sf) => relFile.startsWith(sf))) continue;
+    let matched = false;
     for (const rule of compiledPatterns) {
       const m = relFile.match(rule.regex);
       if (m) {
         insertTreePath(tree, rule.target.replace(/\{\{Name\}\}/g, m[1]), relFile);
+        matched = true;
         break;
       }
+    }
+    // Fallback for manually created helper files inside src/ so nothing is silently dropped
+    if (!matched) {
+      const underSrc = relFile.replace(/^src\//, "");
+      const parts = underSrc.split("/");
+      const base = stripLuauSuffix(parts.pop());
+      const serviceRoot =
+        relFile.endsWith(".server.luau") || relFile.endsWith(".server.lua")
+          ? "ServerScriptService"
+          : relFile.endsWith(".client.luau") || relFile.endsWith(".client.lua")
+            ? "StarterPlayer.StarterPlayerScripts"
+            : "ReplicatedStorage";
+      const dotPath = [serviceRoot, ...parts, base].filter(Boolean).join(".");
+      insertTreePath(tree, dotPath, relFile);
     }
   }
 
@@ -340,6 +375,7 @@ function buildSourcemapFromFs(root, relPath, overrideName) {
   }
 
   const children = [];
+  let initFileRel = null;
   for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
     if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
     const childRel = toPosix(path.join(relPath, entry.name));
@@ -347,35 +383,47 @@ function buildSourcemapFromFs(root, relPath, overrideName) {
       const sub = buildSourcemapFromFs(root, childRel);
       if (sub) children.push(sub);
     } else if (entry.name.endsWith(".luau") || entry.name.endsWith(".lua")) {
-      const sub = buildSourcemapFromFs(root, childRel);
-      if (sub) children.push(sub);
+      // Rojo/Argon convention: init.luau / init.server.luau / init.client.luau turns the folder itself into a script
+      if (/^init(\.(server|client))?\.luau?$/i.test(entry.name)) {
+        initFileRel = childRel;
+      } else {
+        const sub = buildSourcemapFromFs(root, childRel);
+        if (sub) children.push(sub);
+      }
     }
   }
-  return {
+  const node = {
     name: overrideName || path.basename(relPath),
-    className: "Folder",
-    children,
+    className: initFileRel ? classNameForLuauFile(initFileRel) : "Folder",
+    ...(initFileRel ? { filePaths: [initFileRel] } : {}),
+    ...(children.length ? { children } : {}),
   };
+  return node;
 }
 
 function projectNodeToSourcemap(root, name, node) {
-  if (node.$path) {
-    const built = buildSourcemapFromFs(root, node.$path, name);
-    if (built) {
-      if (node.$className) built.className = node.$className;
-      return built;
-    }
-  }
-  const children = [];
+  const extraChildren = [];
   for (const [k, v] of Object.entries(node)) {
     if (k.startsWith("$") || !v || typeof v !== "object") continue;
     const child = projectNodeToSourcemap(root, k, v);
-    if (child) children.push(child);
+    if (child) extraChildren.push(child);
   }
+
+  if (node.$path) {
+    const built = buildSourcemapFromFs(root, node.$path, name);
+    if (built) {
+      if (node.$className && !built.filePaths) built.className = node.$className;
+      if (extraChildren.length) {
+        built.children = [...(built.children || []), ...extraChildren];
+      }
+      return built;
+    }
+  }
+
   return {
     name,
     className: node.$className || "Folder",
-    ...(children.length ? { children } : {}),
+    ...(extraChildren.length ? { children: extraChildren } : {}),
   };
 }
 
@@ -386,13 +434,13 @@ export function compileSourcemapJson(root, proj) {
 export function syncProjectJson(root, arch) {
   const proj = compileProjectJson(root, arch);
   const target = path.join(root, "default.project.json");
-  fs.writeFileSync(target, JSON.stringify(proj, null, 2) + "\n", "utf8");
+  const projChanged = writeIfChanged(target, JSON.stringify(proj, null, 2) + "\n");
 
   const sourcemap = compileSourcemapJson(root, proj);
   const sourcemapTarget = path.join(root, "sourcemap.json");
-  fs.writeFileSync(sourcemapTarget, JSON.stringify(sourcemap, null, 2) + "\n", "utf8");
+  const mapChanged = writeIfChanged(sourcemapTarget, JSON.stringify(sourcemap, null, 2) + "\n");
 
-  return { target, proj, sourcemapTarget, sourcemap };
+  return { target, proj, sourcemapTarget, sourcemap, changed: projChanged || mapChanged };
 }
 
 export function initProject(root, presetKey, projectName) {

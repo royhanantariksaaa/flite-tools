@@ -169,7 +169,16 @@ export function generateCraftTypes(root, arch) {
 
   const outRel = "src/Libraries/CraftTypes.luau";
   const outFull = path.join(root, outRel);
-  fs.mkdirSync(path.dirname(outFull), { recursive: true });
-  fs.writeFileSync(outFull, lines.join("\n"), "utf8");
-  return { outRel, outFull, idx };
+  const nextContent = lines.join("\n");
+  let changed = true;
+  if (fs.existsSync(outFull)) {
+    try {
+      if (fs.readFileSync(outFull, "utf8") === nextContent) changed = false;
+    } catch {}
+  }
+  if (changed) {
+    fs.mkdirSync(path.dirname(outFull), { recursive: true });
+    fs.writeFileSync(outFull, nextContent, "utf8");
+  }
+  return { outRel, outFull, idx, changed };
 }

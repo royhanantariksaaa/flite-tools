@@ -49,7 +49,19 @@ class RbxCraftTreeProvider {
     if (!root) return [];
 
     const engine = await getEngine();
-    const arch = engine.readArchitecture(root);
+    const { arch, error } = engine.readArchitectureSafe(root);
+
+    if (error) {
+      const errItem = new vscode.TreeItem("Invalid architecture.json", vscode.TreeItemCollapsibleState.None);
+      errItem.description = "Click to open & fix JSON";
+      errItem.iconPath = new vscode.ThemeIcon("warning");
+      errItem.command = {
+        command: "vscode.open",
+        title: "Open architecture.json",
+        arguments: [vscode.Uri.file(path.join(root, "architecture.json"))],
+      };
+      return [errItem];
+    }
 
     if (!arch) {
       const initItem = new vscode.TreeItem("Initialize Project...", vscode.TreeItemCollapsibleState.None);
@@ -106,8 +118,13 @@ function activate(context) {
       return;
     }
     const engine = await getEngine();
-    const arch = engine.readArchitecture(root);
-    if (arch) {
+    const { arch, error } = engine.readArchitectureSafe(root);
+    if (error) {
+      statusBar.text = `$(warning) RbxCraft: Invalid JSON`;
+      statusBar.tooltip = `architecture.json has a syntax error: ${error}`;
+      statusBar.command = "rbxcraft.refresh";
+      statusBar.show();
+    } else if (arch) {
       statusBar.text = `$(layers) RbxCraft: ${arch.architecture}`;
       statusBar.tooltip = `Click to run RbxCraft: Make... (${Object.keys(arch.kinds || {}).length} kinds)`;
       statusBar.command = "rbxcraft.make";
@@ -276,12 +293,17 @@ function activate(context) {
     const root = getWorkspaceRoot();
     if (!root) return;
     const engine = await getEngine();
-    const arch = engine.readArchitecture(root);
+    const { arch, error } = engine.readArchitectureSafe(root);
+
+    if (error) {
+      vscode.window.showErrorMessage(`RbxCraft: architecture.json has invalid JSON (${error}).`);
+      return;
+    }
 
     if (!arch) {
       const action = await vscode.window.showWarningMessage(
         "No architecture.json found in this workspace.",
-        "Initialize Architecture"
+        "Initialize Project"
       );
       if (action) vscode.commands.executeCommand("rbxcraft.init");
       return;

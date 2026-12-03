@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { initProject, switchArchitecture, makeKind, addKindRule, compileProjectJson } from "../src/engine.mjs";
+import {
+  initProject,
+  switchArchitecture,
+  makeKind,
+  addKindRule,
+  compileProjectJson,
+  syncProjectJson,
+  readArchitectureSafe,
+} from "../src/engine.mjs";
 import { generateCraftTypes } from "../src/indexer.mjs";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rbxcraft-smoke-"));
@@ -87,7 +95,29 @@ try {
   assert.ok(typesText.includes('export type TagName = "KillBrick"'));
   assert.ok(typesText.includes('export type ServiceName = "Economy"'));
 
-  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom, Switch/Backup, Indexer & CraftTypes)");
+  // 7. Edge cases: manual helper file fallback, skip-unchanged writes, init.luau sourcemap, invalid JSON safety
+  fs.writeFileSync(path.join(fsRoot, "src/Features/Obby/Utils.luau"), "return {}\n", "utf8");
+  fs.mkdirSync(path.join(fsRoot, "src/Libraries/MyPkg"), { recursive: true });
+  fs.writeFileSync(path.join(fsRoot, "src/Libraries/MyPkg/init.luau"), "return {}\n", "utf8");
+  const firstSync = syncProjectJson(fsRoot, fsArch);
+  assert.equal(firstSync.changed, true);
+  assert.equal(firstSync.proj.tree.ReplicatedStorage.Features.Obby.Utils.$path, "src/Features/Obby/Utils.luau");
+  const secondSync = syncProjectJson(fsRoot, fsArch);
+  assert.equal(secondSync.changed, false); // skip-unchanged disk write verified!
+  const libsNode = firstSync.sourcemap.children
+    .find((c) => c.name === "ReplicatedStorage")
+    .children.find((c) => c.name === "Libraries");
+  const myPkgNode = libsNode.children.find((c) => c.name === "MyPkg");
+  assert.equal(myPkgNode.className, "ModuleScript");
+  assert.deepEqual(myPkgNode.filePaths, ["src/Libraries/MyPkg/init.luau"]);
+
+  // Invalid architecture.json does not throw
+  fs.writeFileSync(path.join(fsRoot, "architecture.json"), "{ invalid json", "utf8");
+  const safeRes = readArchitectureSafe(fsRoot);
+  assert.equal(safeRes.arch, null);
+  assert.ok(safeRes.error);
+
+  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom, Switch/Backup, Indexer, Edge Cases)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
