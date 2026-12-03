@@ -312,31 +312,38 @@ function activate(context) {
     if (!selected) return;
 
     const isFlite = selected.key === "flite";
-    // Flite brings its own state replication + networking, so UI/Net/Sync default to off for the flite preset
-    // (still selectable). Tween is a hard Flite dependency.
     const libItems = [
       {
-        label: "Flite runtime",
-        description: "Echo + Weave + Flite (git submodules)",
-        detail: "Adds the Flite framework and its reactivity/signal dependencies. Requires git and network access.",
+        label: "Flite Runtime",
+        description: "Echo + Weave + Flite (submodules) + Tween.luau",
+        detail: "Adds the full Flite + Weave + Echo stack and bundles Tween.luau (requires git & network).",
         picked: isFlite,
-        isFliteRuntime: true,
+        kind: "flite",
+      },
+      {
+        label: "WeaveKit",
+        description: "Optional UI component kit for Weave (git submodule)",
+        detail: "Pre-built themed Weave components & useTheme hook.",
+        picked: false,
+        kind: "weavekit",
       },
       ...engine.STARTER_LIBRARIES.map((l) => ({
         label: l.id,
         description: l.file,
         detail: l.desc,
-        picked: isFlite ? l.id === "Tween" : true,
+        picked: !isFlite,
+        kind: "starter",
       })),
     ];
     const libPicks = await vscode.window.showQuickPick(libItems, {
       canPickMany: true,
-      placeHolder: "Select libraries to bundle (uncheck all for a blank project)",
+      placeHolder: "Select libraries to install (uncheck all for a blank project)",
     });
     if (!libPicks) return;
 
-    const wantsFlite = libPicks.some((p) => p.isFliteRuntime);
-    const starterPicks = libPicks.filter((p) => !p.isFliteRuntime);
+    const wantsFlite = libPicks.some((p) => p.kind === "flite");
+    const wantsWeaveKit = libPicks.some((p) => p.kind === "weavekit");
+    const starterPicks = libPicks.filter((p) => p.kind === "starter");
 
     const arch = engine.initProject(targetDir, selected.key, projectName);
     if (starterPicks.length > 0) {
@@ -347,14 +354,14 @@ function activate(context) {
       );
     }
     let depNote = "";
-    if (wantsFlite) {
+    if (wantsFlite || wantsWeaveKit) {
       await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Notification, title: "Flite: adding runtime dependencies..." },
         async () => {
-          const res = engine.installFliteDependencies(targetDir, arch);
+          const res = engine.installFliteDependencies(targetDir, arch, { includeOptional: wantsWeaveKit });
           depNote = res.errors.length
             ? ` Dependency errors: ${res.errors.map((e) => `${e.id}: ${e.message}`).join(" | ")}.`
-            : ` Added ${res.planned.map((p) => p.id).join(", ")}. Still needed manually: Promise.`;
+            : ` Added ${res.planned.map((p) => p.id).join(", ")} + Tween.luau. Still needed manually: Promise.`;
         }
       );
     }
@@ -597,7 +604,7 @@ function activate(context) {
     const { outRel, idx } = indexer.generateFliteTypes(root, arch);
     indexCache.set(root, idx);
     vscode.window.showInformationMessage(
-      `Flite: Generated ${outRel} (${idx.cssClasses.size} CSS classes, ${idx.stores.size} stores, ${idx.tags.size} tags).`
+      `Flite: Generated ${outRel} (${idx.fliteUnits.size} Flite units, ${idx.tags.size} tags).`
     );
   });
 

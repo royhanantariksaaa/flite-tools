@@ -18,7 +18,7 @@ function analyzeDocument(document) {
   const fsPath = document.uri.fsPath;
   if (!fsPath.endsWith(".luau") && !fsPath.endsWith(".lua")) return [];
   // Skip bundled library internals and generated types
-  if (/[\\/](UI|Net|Sync|Tween|FliteTypes)\.luau$/i.test(fsPath)) return [];
+  if (/[\\/](Tween|FliteTypes)\.luau$/i.test(fsPath)) return [];
 
   const isClient = /(?:\.client|Client)\.luau?$/i.test(fsPath);
   const isServer = /(?:\.server|Server)\.luau?$/i.test(fsPath);
@@ -48,22 +48,7 @@ function analyzeDocument(document) {
       }
     }
 
-    // 2. Unvalidated Net.fn() (empty parens or string-only arg with no validate guard)
-    const netFnRe = /\bNet\.fn\s*\(\s*(?:["'][^"']*["'])?\s*\)/g;
-    let mNet;
-    while ((mNet = netFnRe.exec(code)) !== null) {
-      const range = new vscode.Range(i, mNet.index, i, mNet.index + mNet[0].length);
-      const d = new vscode.Diagnostic(
-        range,
-        "Net.fn() has no validate guard — pass { validate = function(...) ... end } to block exploit arguments.",
-        vscode.DiagnosticSeverity.Warning
-      );
-      d.code = "flite/unvalidated-net-fn";
-      d.source = "Flite";
-      diagnostics.push(d);
-    }
-
-    // 3. Legacy wait() / spawn() instead of task.wait() / task.spawn()
+    // 2. Legacy wait() / spawn() instead of task.wait() / task.spawn()
     const legacyRe = /(?<![.:A-Za-z0-9_])(wait|spawn)\s*\(/g;
     let mLeg;
     while ((mLeg = legacyRe.exec(code)) !== null) {

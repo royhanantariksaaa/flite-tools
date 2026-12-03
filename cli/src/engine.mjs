@@ -16,10 +16,7 @@ export const FLITE_DEPENDENCIES = [
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ARCH_FILE = "architecture.json";
 export const STARTER_LIBRARIES = [
-  { id: "UI", file: "UI.luau", desc: "Declarative reactive UI + signals + UI.css + ParticleEmitter2D" },
-  { id: "Net", file: "Net.luau", desc: "Typed, validated RemoteFunction & RemoteEvent wrapper" },
-  { id: "Sync", file: "Sync.luau", desc: "Server-authoritative per-player stores (requires Net + UI)" },
-  { id: "Tween", file: "Tween.luau", desc: "Fast SoA tween scheduler for UI.State, tables & Instances" },
+  { id: "Tween", file: "Tween.luau", desc: "Fast SoA tween scheduler required by Weave & Flite" },
 ];
 
 export const TEMPLATES = {
@@ -29,10 +26,6 @@ local {{Name}} = {}
 return {{Name}}
 `,
   featureContract: `--!strict
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
--- local Net = require(ReplicatedStorage.Libraries.Net)
--- local Sync = require(ReplicatedStorage.Libraries.Sync)
-
 local {{Name}} = {}
 
 return {{Name}}
@@ -76,42 +69,48 @@ end
 `,
   uiView: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UI = require(ReplicatedStorage.Libraries.UI)
+local Weave = require(ReplicatedStorage.Libraries.Weave)
 
 export type Props = {}
 
-return function(scope: UI.Scope, _props: Props): UI.Element
-\treturn UI.Box({
-\t\tname = "{{Name}}",
-\t\tcenter = true,
-\t\twidth = 320,
-\t\theight = 180,
-\t\tbg = Color3.fromRGB(20, 26, 40),
-\t\tcorner = 14,
-\t}, {
-\t\tUI.Text({
-\t\t\ttext = "{{Name}}",
-\t\t\tcenter = true,
-\t\t\ttextSize = 20,
-\t\t\tbold = true,
-\t\t\tautoSize = Enum.AutomaticSize.XY,
-\t\t}),
-\t})
+return function(scope: Weave.Scope, _props: Props)
+\treturn scope:Frame {
+\t\tName = "{{Name}}",
+\t\tAnchorPoint = Vector2.new(0.5, 0.5),
+\t\tPosition = UDim2.fromScale(0.5, 0.5),
+\t\tSize = UDim2.fromOffset(320, 180),
+\t\tBackgroundColor3 = Color3.fromRGB(20, 26, 40),
+
+\t\tscope:Corner { CornerRadius = UDim.new(0, 14) },
+\t\tscope:TextLabel {
+\t\t\tAnchorPoint = Vector2.new(0.5, 0.5),
+\t\t\tPosition = UDim2.fromScale(0.5, 0.5),
+\t\t\tAutomaticSize = Enum.AutomaticSize.XY,
+\t\t\tBackgroundTransparency = 1,
+\t\t\tText = "{{Name}}",
+\t\t\tTextColor3 = Color3.fromRGB(240, 244, 255),
+\t\t\tTextSize = 20,
+\t\t\tFont = Enum.Font.GothamBold,
+\t\t},
+\t}
 end
 `,
   uiStory: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UI = require(ReplicatedStorage.Libraries.UI)
+local Weave = require(ReplicatedStorage.Libraries.Weave)
 
 return function(target: Instance)
-\treturn UI.mount(target, { name = "{{Name}}Story" }, function(scope)
-\t\treturn UI.Text({
-\t\t\ttext = "{{Name}} Preview",
-\t\t\tcenter = true,
-\t\t\ttextSize = 22,
-\t\t\tbold = true,
-\t\t\tautoSize = Enum.AutomaticSize.XY,
-\t\t})
+\treturn Weave.mount(target, "{{Name}}Story", function(scope)
+\t\treturn scope:TextLabel {
+\t\t\tAnchorPoint = Vector2.new(0.5, 0.5),
+\t\t\tPosition = UDim2.fromScale(0.5, 0.5),
+\t\t\tAutomaticSize = Enum.AutomaticSize.XY,
+\t\t\tBackgroundTransparency = 1,
+\t\t\tText = "{{Name}} Preview",
+\t\t\tTextColor3 = Color3.fromRGB(240, 244, 255),
+\t\t\tTextSize = 22,
+\t\t\tFont = Enum.Font.GothamBold,
+\t\t}
 \tend)
 end
 `,
@@ -763,13 +762,13 @@ export function installFliteDependencies(root, arch, { dryRun = false, includeOp
   const needsManual = [
     "Promise -> ReplicatedStorage.Libraries.Promise (supply your preferred Promise library)",
   ];
-  if (!fs.existsSync(path.join(root, libRoute, "Tween.luau"))) {
-    needsManual.push("Tween -> run the Starter Library Kit (Tween.luau) or supply your own");
+  if (!dryRun && !fs.existsSync(path.join(root, libRoute, "Tween.luau"))) {
+    installStarterLibraries(root, arch, ["Tween"]);
   }
   return { planned, skipped, errors, needsManual, dryRun };
 }
 
-export function installStarterLibraries(root, arch, libIds = ["UI", "Net", "Sync", "Tween"], { force = false } = {}) {
+export function installStarterLibraries(root, arch, libIds = ["Tween"], { force = false } = {}) {
   const bundledDir = getBundledLibrariesDir();
   if (!bundledDir) throw new Error("Bundled starter libraries directory not found.");
   const targetRelDir = getLibrariesDir(root, arch);

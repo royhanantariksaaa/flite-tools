@@ -9,5 +9,5 @@
 - **Native Flite & Luau IntelliSense**:
   - Autocomplete, Hover, and `Ctrl+Click` Go-to-Definition for `Flite.use(...)`, `self:use(...)`, `self:useClient(...)`, `self:useShared(...)`, `Flite.useShared(...)`, and `self:useState(...)`.
   - Proxy member autocomplete (`unit.method`, replicated states, signals).
-  - `UI.css` `class = "..."`, `UI.Particles`, `CollectionService` tags, and direct `require(...)`.
-- **Live Security & Boundary Diagnostics**: Flags client→server boundary violations, unvalidated remote handlers, legacy `wait()`/`spawn()`, and raw `:SetAsync()` calls.
+  - `CollectionService` tags and direct `require(...)`.
+- **Live Security & Boundary Diagnostics**: Flags client→server boundary violations, `Flite.server`/`Flite.client` placement mistakes, unprotected `self:expose(...)`, legacy `wait()`/`spawn()`, and raw `:SetAsync()` calls.

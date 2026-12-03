@@ -56,10 +56,8 @@ function extractBalancedBlock(text, openBraceIdx) {
 
 export function indexProject(root, arch) {
   const files = walkLuau(path.join(root, "src"), root);
-  const cssClasses = new Map(); // className -> { className, rel, full, line, body }
-  const stores = new Map(); // storeName -> { name, rel, full, line }
   const tags = new Map(); // tagName -> { name, rel, full, line }
-  const fliteUnits = new Map(); // unitName -> { name, role, rel, full, line, states, signals, methods }
+  const fliteUnits = new Map(); // role:unitName -> { name, role, rel, full, line, states, signals, methods }
   const entitiesByKind = new Map(); // kind -> Map<name, { kind, name, rel, full, target }>
 
   // 1. Match architecture.json kinds against real files
@@ -94,9 +92,7 @@ export function indexProject(root, arch) {
     }
   }
 
-  // 2. Scan Luau files for UI.css rules, Sync.playerStore, CollectionService tags, and Flite units
-  const cssRuleRe = /\[\s*["']\.([A-Za-z0-9_-]+)["']\s*\]\s*=\s*\{/g;
-  const storeRe = /Sync\.playerStore\s*\(\s*["']([^"']+)["']/g;
+  // 2. Scan Luau files for CollectionService tags and Flite units
   const tagRe = /(?:GetTagged|AddTag|HasTag|GetInstanceAddedSignal)\s*\(\s*(?:[^,"')]+,\s*)?["']([^"']+)["']/g;
   const fliteUnitRe = /\bFlite\.(server|client|shared)\s*\(\s*["']([^"']+)["']/g;
   const fliteStateRe = /:use(MapState|ValueState|ChannelState|ComputedState|GlobalValue)\s*\(\s*(?:["']([^"']+)["']|\{([\s\S]*?)\})/g;
@@ -113,23 +109,6 @@ export function indexProject(root, arch) {
     }
 
     let m;
-    while ((m = cssRuleRe.exec(text)) !== null) {
-      const className = m[1];
-      const braceIdx = text.indexOf("{", m.index);
-      const body = braceIdx >= 0 ? extractBalancedBlock(text, braceIdx) : "{}";
-      cssClasses.set(className, {
-        className,
-        rel: file.rel,
-        full: file.full,
-        line: lineOfIndex(text, m.index),
-        body,
-      });
-    }
-
-    while ((m = storeRe.exec(text)) !== null) {
-      stores.set(m[1], { name: m[1], rel: file.rel, full: file.full, line: lineOfIndex(text, m.index) });
-    }
-
     while ((m = tagRe.exec(text)) !== null) {
       tags.set(m[1], { name: m[1], rel: file.rel, full: file.full, line: lineOfIndex(text, m.index) });
     }
@@ -209,7 +188,7 @@ export function indexProject(root, arch) {
     }
   }
 
-  return { cssClasses, stores, tags, fliteUnits, entitiesByKind };
+  return { tags, fliteUnits, entitiesByKind };
 }
 
 function unionType(values) {
@@ -234,12 +213,8 @@ export function generateFliteTypes(root, arch) {
     "",
   ];
 
-  const cssNames = [...idx.cssClasses.keys()].sort();
-  const storeNames = [...idx.stores.keys()].sort();
   const tagNames = [...idx.tags.keys()].sort();
 
-  lines.push(`export type CssClass = ${unionType(cssNames)}`);
-  lines.push(`export type StoreName = ${unionType(storeNames)}`);
   lines.push(`export type TagName = ${unionType(tagNames)}`);
 
   const fliteServer = [];

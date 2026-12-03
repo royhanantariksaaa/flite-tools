@@ -255,7 +255,7 @@ async function main() {
     const arch = requireArch(root);
     const { outRel, idx } = generateFliteTypes(root, arch);
     console.log(
-      `Generated ${outRel} (${idx.cssClasses.size} CSS classes, ${idx.stores.size} stores, ${idx.tags.size} tags)`
+      `Generated ${outRel} (${idx.fliteUnits.size} Flite units, ${idx.tags.size} tags)`
     );
     return;
   }

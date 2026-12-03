@@ -84,17 +84,14 @@ try {
   assert.equal(fs.existsSync(path.join(custRoot, "src/Libraries")), true);
 
   // 6. Project Indexer & FliteTypes.luau codegen
-  fs.mkdirSync(path.join(vcsRoot, "src/UI"), { recursive: true });
+  fs.mkdirSync(path.join(vcsRoot, "src/Hazards"), { recursive: true });
   fs.writeFileSync(
-    path.join(vcsRoot, "src/UI/Theme.luau"),
-    `local Theme = UI.css({ rules = { [".hud-pill"] = { BackgroundTransparency = 0.1 }, [".title"] = { TextSize = 18 } } })\nlocal coins = Sync.playerStore("Obby_Coins", 0)\nCollectionService:GetTagged("KillBrick")\n`,
+    path.join(vcsRoot, "src/Hazards/Lava.luau"),
+    `CollectionService:GetTagged("KillBrick")\n`,
     "utf8"
   );
-  const { outFull, idx } = generateFliteTypes(vcsRoot, vcsArch);
+  const { outFull } = generateFliteTypes(vcsRoot, vcsArch);
   const typesText = fs.readFileSync(outFull, "utf8");
-  assert.ok(idx.cssClasses.has("hud-pill") && idx.cssClasses.has("title"));
-  assert.ok(typesText.includes('export type CssClass = "hud-pill" | "title"'));
-  assert.ok(typesText.includes('export type StoreName = "Obby_Coins"'));
   assert.ok(typesText.includes('export type TagName = "KillBrick"'));
   assert.ok(typesText.includes('export type ServiceName = "Economy"'));
 
@@ -137,13 +134,15 @@ try {
   assert.equal(colSync.collisions.length, 1);
   assert.equal(colSync.collisions[0].target, "ReplicatedStorage.Dup.Hero");
 
-  // 9. Starter Library Kit + Custom .flite/templates override
+  // 9. Bundled Tween library + Custom .flite/templates override + Weave UI template
   const kitRoot = path.join(tmp, "kit");
   const kitArch = initProject(kitRoot, "vcs");
-  const kitRes = installStarterLibraries(kitRoot, kitArch, ["UI", "Net", "Sync", "Tween"]);
-  assert.equal(kitRes.installed.length, 4);
-  assert.ok(fs.existsSync(path.join(kitRoot, "src/Libraries/UI.luau")));
-  assert.ok(fs.existsSync(path.join(kitRoot, "src/Libraries/Net.luau")));
+  const kitRes = installStarterLibraries(kitRoot, kitArch, ["Tween"]);
+  assert.equal(kitRes.installed.length, 1);
+  assert.ok(fs.existsSync(path.join(kitRoot, "src/Libraries/Tween.luau")));
+  makeKind(kitRoot, kitArch, "view", "Scoreboard");
+  const sbSrc = fs.readFileSync(path.join(kitRoot, "src/Views/ScoreboardView.luau"), "utf8");
+  assert.ok(sbSrc.includes("ReplicatedStorage.Libraries.Weave"), "UI template must use Weave");
 
   const ejected = ejectTemplate(kitRoot, "service");
   fs.writeFileSync(ejected.outFull, "-- CUSTOM HEADER {{Name}}\nreturn {}\n", "utf8");
