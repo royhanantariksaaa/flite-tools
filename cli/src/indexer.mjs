@@ -23,7 +23,6 @@ function walkLuau(dir, root) {
 }
 
 function stripLuauCommentsPreserveLines(src) {
-  // Replace --[=[ ... ]=] block comments and -- line comments with spaces while preserving newlines for line numbers
   return src
     .replace(/--\[(=*)\[[\s\S]*?\]\1\]/g, (m) => m.replace(/[^\n]/g, " "))
     .replace(/--[^\n]*/g, (m) => " ".repeat(m.length));
@@ -50,24 +49,174 @@ function lineOfIndex(text, idx) {
   return line;
 }
 
-function extractBalancedBlock(text, openBraceIdx) {
+function extractBalanced(text, openIdx, openCh, closeCh) {
   let depth = 0;
-  for (let i = openBraceIdx; i < text.length; i++) {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = openIdx; i < text.length; i++) {
     const ch = text[i];
-    if (ch === "{") depth++;
-    else if (ch === "}") {
+    const prev = text[i - 1];
+    if (inSingle) {
+      if (ch === "'" && prev !== "\\") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '"' && prev !== "\\") inDouble = false;
+      continue;
+    }
+    if (ch === "'") { inSingle = true; continue; }
+    if (ch === '"') { inDouble = true; continue; }
+    if (ch === openCh) depth++;
+    else if (ch === closeCh) {
       depth--;
-      if (depth === 0) return text.slice(openBraceIdx, i + 1);
+      if (depth === 0) return { block: text.slice(openIdx, i + 1), endIdx: i };
     }
   }
-  return "";
+  return { block: "", endIdx: -1 };
+}
+
+function splitTopLevel(str, delimiter = ",") {
+  const parts = [];
+  let depthParen = 0;
+  let depthBrace = 0;
+  let depthBracket = 0;
+  let depthAngle = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let start = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    const prev = str[i - 1];
+    if (inSingle) {
+      if (ch === "'" && prev !== "\\") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '"' && prev !== "\\") inDouble = false;
+      continue;
+    }
+    if (ch === "'") { inSingle = true; continue; }
+    if (ch === '"') { inDouble = true; continue; }
+    if (ch === "(") depthParen++;
+    else if (ch === ")") depthParen--;
+    else if (ch === "{") depthBrace++;
+    else if (ch === "}") depthBrace--;
+    else if (ch === "[") depthBracket++;
+    else if (ch === "]") depthBracket--;
+    else if (ch === "<") depthAngle++;
+    else if (ch === ">") depthAngle = Math.max(0, depthAngle - 1);
+    else if (ch === delimiter && depthParen === 0 && depthBrace === 0 && depthBracket === 0 && depthAngle === 0) {
+      const s = str.slice(start, i).trim();
+      if (s) parts.push(s);
+      start = i + 1;
+    }
+  }
+  const tail = str.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function parseValidatorArg(token) {
+  const s = token.trim();
+  const strM = s.match(/^["']([^"']+)["']$/);
+  if (strM) return strM[1];
+  const optM = s.match(/^(?:Flite\.)?t\.optional\s*\(\s*([\s\S]+)\s*\)$/);
+  if (optM) {
+    const inner = parseValidatorArg(optM[1]);
+    return inner ? (inner.endsWith("?") ? inner : `${inner}?`) : "any?";
+  }
+  if (/^(?:Flite\.)?t\.(?:interface|strictInterface|table|array|map|keys|values|set)\b/.test(s)) {
+    return "table";
+  }
+  const tPrim = s.match(/^(?:Flite\.)?t\.([A-Za-z0-9_]+)$/);
+  if (tPrim) {
+    const k = tPrim[1];
+    if (k === "integer" || k === "numberPositive" || k === "numberMin" || k === "numberMax" || k === "numberConstrained") {
+      return "number";
+    }
+    return k;
+  }
+  const tCall = s.match(/^(?:Flite\.)?t\.(number\w*|string\w*|boolean|Instance|Enum)\s*\(/);
+  if (tCall) {
+    if (tCall[1].startsWith("number")) return "number";
+    if (tCall[1].startsWith("string")) return "string";
+    return tCall[1];
+  }
+  return "any";
+}
+
+function parseLuauParamList(paramStr) {
+  const items = splitTopLevel(paramStr, ",");
+  const out = [];
+  for (const item of items) {
+    if (item === "..." || item.startsWith("...:")) {
+      out.push({ name: "...", type: "any", isVararg: true });
+      continue;
+    }
+    const colonIdx = item.indexOf(":");
+    if (colonIdx >= 0) {
+      const name = item.slice(0, colonIdx).trim();
+      const type = item.slice(colonIdx + 1).trim();
+      out.push({ name, type: type || "any" });
+    } else {
+      out.push({ name: item.trim(), type: "any" });
+    }
+  }
+  return out;
+}
+
+function stripLeadingSelfAndPlayer(params, stripSelf, stripPlayer) {
+  const list = [...params];
+  if (stripSelf && list.length > 0 && /^_?(?:self|service|unit|controller|domain)$/i.test(list[0].name)) {
+    list.shift();
+  }
+  if (stripPlayer && list.length > 0 && (/^_?player$/i.test(list[0].name) || list[0].type === "Player")) {
+    list.shift();
+  }
+  return list;
+}
+
+function scanExportedTypes(text, file, exportedTypes) {
+  const typeRe = /\bexport\s+type\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*=\s*/g;
+  let m;
+  while ((m = typeRe.exec(text)) !== null) {
+    const name = m[1];
+    const rhsStart = m.index + m[0].length;
+    const line = lineOfIndex(text, m.index);
+    if (text[rhsStart] === "{") {
+      const { block } = extractBalanced(text, rhsStart, "{", "}");
+      if (!block) continue;
+      const inner = block.slice(1, -1);
+      const fields = new Map();
+      const entries = splitTopLevel(inner.replace(/;/g, ","), ",");
+      for (const entry of entries) {
+        const fm = entry.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([\s\S]+)$/);
+        if (fm) fields.set(fm[1], fm[2].trim());
+      }
+      exportedTypes.set(name, { name, kind: "table", fields, rel: file.rel, full: file.full, line });
+    } else {
+      const lineEnd = text.indexOf("\n", rhsStart);
+      const rhs = (lineEnd >= 0 ? text.slice(rhsStart, lineEnd) : text.slice(rhsStart)).trim();
+      if (!rhs) continue;
+      const unionParts = splitTopLevel(rhs, "|");
+      if (unionParts.length > 1 && unionParts.every((p) => /^["'][^"']*["']$/.test(p))) {
+        const unionValues = unionParts.map((p) => p.slice(1, -1));
+        exportedTypes.set(name, { name, kind: "union", unionValues, rel: file.rel, full: file.full, line });
+      } else {
+        exportedTypes.set(name, { name, kind: "alias", target: rhs, rel: file.rel, full: file.full, line });
+      }
+    }
+  }
 }
 
 export function indexProject(root, arch) {
   const files = walkLuau(path.join(root, "src"), root);
   const tags = new Map(); // tagName -> { name, rel, full, line }
   const fliteUnits = new Map(); // role:unitName -> { name, role, rel, full, line, states, signals, methods }
+  const duplicateUnits = []; // [{ key, name, role, locations: [{ rel, full, line }] }]
+  const exportedTypes = new Map(); // typeName -> { name, kind, fields?, unionValues?, target?, rel, full, line }
   const entitiesByKind = new Map(); // kind -> Map<name, { kind, name, rel, full, target }>
+  const seenUnitLocations = new Map(); // role:name -> [{ rel, full, line }]
 
   // 1. Match architecture.json kinds against real files
   if (arch?.kinds) {
@@ -101,12 +250,14 @@ export function indexProject(root, arch) {
     }
   }
 
-  // 2. Scan Luau files for CollectionService tags and Flite units
-  const tagRe = /(?:GetTagged|AddTag|HasTag|GetInstanceAddedSignal)\s*\(\s*(?:[^,"')]+,\s*)?["']([^"']+)["']/g;
+  // 2. Scan Luau files for CollectionService tags, exported types, and Flite units
+  const tagRe = /(?:GetTagged|AddTag|HasTag|GetInstanceAddedSignal|observeTag|useTagged|getTagged|hasTag)\s*\(\s*(?:[^,"')]+,\s*)?["']([^"']+)["']/g;
   const fliteUnitRe = /\bFlite\.(server|client|shared)\s*\(\s*["']([^"']+)["']/g;
   const fliteStateRe = /:use(MapState|ValueState|ChannelState|ComputedState|GlobalValue)\s*\(\s*(?:["']([^"']+)["']|\{([\s\S]*?)\})/g;
   const fliteSignalRe = /:use(Signal|UnreliableSignal|GlobalSignal)\s*\(\s*["']([^"']+)["']/g;
-  const fliteExposeRe = /:expose\s*\(\s*(?:["']([^"']+)["']|\{([^}]*)\})(\s*,\s*\{)?/g;
+  const fliteExposeRe = /:expose\s*\(/g;
+  const selfMethodDeclRe = /\bfunction\s+self\s*([:.])\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)/g;
+  const selfMethodAssignRe = /\bself\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*function\s*\(([^)]*)\)/g;
 
   for (const file of files) {
     if (file.rel.endsWith("FliteTypes.luau")) continue;
@@ -117,6 +268,8 @@ export function indexProject(root, arch) {
       continue;
     }
     const text = stripLuauCommentsPreserveLines(rawText);
+
+    scanExportedTypes(text, file, exportedTypes);
 
     let m;
     while ((m = tagRe.exec(text)) !== null) {
@@ -135,8 +288,9 @@ export function indexProject(root, arch) {
       const body = text.slice(unit.index, sliceEnd);
       const states = [];
       const signals = [];
-      const methods = [];
+      const methodMap = new Map(); // methodName -> { name, args, paramNames, serverArgs, exposed, hasAllow, line }
 
+      // 2a. States
       fliteStateRe.lastIndex = 0;
       let sm;
       while ((sm = fliteStateRe.exec(body)) !== null) {
@@ -153,39 +307,147 @@ export function indexProject(root, arch) {
         }
       }
 
+      // 2b. Signals
       fliteSignalRe.lastIndex = 0;
       let sigm;
       while ((sigm = fliteSignalRe.exec(body)) !== null) {
         signals.push({ name: sigm[2], kind: sigm[1], line: lineOfIndex(text, unit.index + sigm.index) });
       }
 
+      // 2c. Methods declared on `self` (`function self:foo(a: string)` / `self.foo = function(self, a: string)`)
+      selfMethodDeclRe.lastIndex = 0;
+      let dm;
+      while ((dm = selfMethodDeclRe.exec(body)) !== null) {
+        const sep = dm[1];
+        const methodName = dm[2];
+        const rawParams = parseLuauParamList(dm[3]);
+        const cleaned = stripLeadingSelfAndPlayer(rawParams, sep === ".", false);
+        const absLine = lineOfIndex(text, unit.index + dm.index);
+        methodMap.set(methodName, {
+          name: methodName,
+          args: cleaned.map((p) => p.type),
+          paramNames: cleaned.map((p) => p.name),
+          serverArgs: cleaned.map((p) => p.type),
+          exposed: false,
+          hasAllow: false,
+          line: absLine,
+        });
+      }
+
+      selfMethodAssignRe.lastIndex = 0;
+      while ((dm = selfMethodAssignRe.exec(body)) !== null) {
+        const methodName = dm[1];
+        const rawParams = parseLuauParamList(dm[2]);
+        const cleaned = stripLeadingSelfAndPlayer(rawParams, true, false);
+        const absLine = lineOfIndex(text, unit.index + dm.index);
+        methodMap.set(methodName, {
+          name: methodName,
+          args: cleaned.map((p) => p.type),
+          paramNames: cleaned.map((p) => p.name),
+          serverArgs: cleaned.map((p) => p.type),
+          exposed: false,
+          hasAllow: false,
+          line: absLine,
+        });
+      }
+
+      // 2d. Exposed methods (`self:expose("name", config?, fn?)` / `self:expose({ "a", "b" }, config?)`)
       fliteExposeRe.lastIndex = 0;
       let em;
       while ((em = fliteExposeRe.exec(body)) !== null) {
+        const openParen = em.index + em[0].length - 1;
+        const { block: callBlock } = extractBalanced(body, openParen, "(", ")");
+        if (!callBlock) continue;
+        const callArgs = splitTopLevel(callBlock.slice(1, -1), ",");
+        if (!callArgs.length) continue;
+
         const absLine = lineOfIndex(text, unit.index + em.index);
-        let args = [];
-        if (em[3]) {
-          const braceIdx = em.index + em[0].lastIndexOf("{");
-          const cfgBlock = extractBalancedBlock(body, braceIdx);
-          const argsMatch = cfgBlock.match(/\bargs\s*=\s*\{([^}]*)\}/);
-          if (argsMatch) {
-            const argStrRe = /["']([^"']+)["']/g;
-            let am;
-            while ((am = argStrRe.exec(argsMatch[1])) !== null) args.push(am[1]);
-          }
-        }
-        if (em[1]) {
-          methods.push({ name: em[1], args, line: absLine });
-        } else if (em[2]) {
+        const firstArg = callArgs[0];
+        const names = [];
+        const singleM = firstArg.match(/^["']([^"']+)["']$/);
+        if (singleM) {
+          names.push(singleM[1]);
+        } else if (firstArg.startsWith("{") && firstArg.endsWith("}")) {
           const listRe = /["']([^"']+)["']/g;
           let lm;
-          while ((lm = listRe.exec(em[2])) !== null) {
-            methods.push({ name: lm[1], args, line: absLine });
+          while ((lm = listRe.exec(firstArg)) !== null) names.push(lm[1]);
+        }
+        if (!names.length) continue;
+
+        let configArgs = null;
+        let hasAllow = false;
+        let fnParams = null;
+
+        for (let k = 1; k < callArgs.length; k++) {
+          const argStr = callArgs[k];
+          if (argStr.startsWith("{") && argStr.endsWith("}")) {
+            if (/\ballow\s*=/.test(argStr)) hasAllow = true;
+            const argsKeyMatch = argStr.match(/\bargs\s*=\s*\{/);
+            if (argsKeyMatch) {
+              const braceIdx = argStr.indexOf("{", argsKeyMatch.index);
+              const { block: argsBlock } = extractBalanced(argStr, braceIdx, "{", "}");
+              if (argsBlock) {
+                const tokens = splitTopLevel(argsBlock.slice(1, -1), ",");
+                configArgs = tokens.map(parseValidatorArg);
+              }
+            }
+          } else if (/^function\s*\(/.test(argStr)) {
+            const pOpen = argStr.indexOf("(");
+            const { block: pBlock } = extractBalanced(argStr, pOpen, "(", ")");
+            if (pBlock) {
+              fnParams = parseLuauParamList(pBlock.slice(1, -1));
+            }
           }
+        }
+
+        for (const methodName of names) {
+          const existing = methodMap.get(methodName);
+          let clientArgs = configArgs;
+          let paramNames = [];
+          let serverArgs = null;
+
+          if (fnParams) {
+            const clientParams = stripLeadingSelfAndPlayer(fnParams, true, unit.role === "server");
+            const serverParams = stripLeadingSelfAndPlayer(fnParams, true, false);
+            paramNames = clientParams.map((p) => p.name);
+            if (!clientArgs) clientArgs = clientParams.map((p) => p.type);
+            serverArgs = serverParams.map((p) => p.type);
+          } else if (existing) {
+            const existingParams = existing.paramNames.map((n, idx) => ({
+              name: n,
+              type: existing.args[idx] || "any",
+            }));
+            const clientParams = stripLeadingSelfAndPlayer(existingParams, false, unit.role === "server");
+            paramNames = clientParams.map((p) => p.name);
+            if (!clientArgs) clientArgs = clientParams.map((p) => p.type);
+            serverArgs = existing.serverArgs;
+          }
+
+          const finalClientArgs = clientArgs || [];
+          const finalServerArgs =
+            serverArgs || (unit.role === "server" ? ["Player", ...finalClientArgs] : finalClientArgs);
+
+          methodMap.set(methodName, {
+            name: methodName,
+            args: finalClientArgs,
+            paramNames,
+            serverArgs: finalServerArgs,
+            exposed: true,
+            hasAllow,
+            line: absLine,
+          });
         }
       }
 
-      fliteUnits.set(`${unit.role}:${unit.name}`, {
+      const key = `${unit.role}:${unit.name}`;
+      const loc = { rel: file.rel, full: file.full, line: unit.line };
+      if (!seenUnitLocations.has(key)) {
+        seenUnitLocations.set(key, [loc]);
+      } else {
+        seenUnitLocations.get(key).push(loc);
+      }
+
+      fliteUnits.set(key, {
         name: unit.name,
         role: unit.role,
         rel: file.rel,
@@ -193,12 +455,19 @@ export function indexProject(root, arch) {
         line: unit.line,
         states,
         signals,
-        methods,
+        methods: [...methodMap.values()],
       });
     }
   }
 
-  return { tags, fliteUnits, entitiesByKind };
+  for (const [key, locs] of seenUnitLocations.entries()) {
+    if (locs.length > 1) {
+      const [role, name] = key.split(":");
+      duplicateUnits.push({ key, role, name, locations: locs });
+    }
+  }
+
+  return { tags, fliteUnits, duplicateUnits, exportedTypes, entitiesByKind };
 }
 
 function unionType(values) {

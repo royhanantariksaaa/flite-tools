@@ -30,6 +30,12 @@ function resolveFliteVar(docText, varName) {
   return { role, name: m[3], key: `${role}:${m[3]}` };
 }
 
+function formatMethodParams(meth, forServer) {
+  const args = forServer && meth.serverArgs ? meth.serverArgs : meth.args || [];
+  const names = meth.paramNames || [];
+  return args.map((t, i) => (names[i] && (!forServer || meth.args === meth.serverArgs) ? `${names[i]}: ${t}` : `arg${i + 1}: ${t}`));
+}
+
 function formatFliteUnitDoc(unit) {
   const lines = [`**Flite.${unit.role}** \`"${unit.name}"\` — \`${unit.rel}:${unit.line + 1}\``];
   if (unit.states.length) {
@@ -38,7 +44,8 @@ function formatFliteUnitDoc(unit) {
   if (unit.methods.length) {
     lines.push(
       "",
-      "**Exposed Methods:** " + unit.methods.map((m) => `\`${m.name}(${m.args.join(", ")})\``).join(", ")
+      "**Methods:** " +
+        unit.methods.map((m) => `\`${m.name}(${formatMethodParams(m, false).join(", ")})\``).join(", ")
     );
   }
   if (unit.signals.length) {
@@ -125,31 +132,53 @@ function createIntelliSenseProviders(getIndexForUri) {
             if (items.length) return items;
           }
 
-          // C. Proxy member completion: `serverUnit:update` or `serverUnit.value`
-          const memberMatch = linePrefix.match(/\b([A-Za-z_][A-Za-z0-9_]*)\s*([:.])\s*([A-Za-z0-9_]*)$/);
-          if (memberMatch) {
-            const varName = memberMatch[1];
-            const sep = memberMatch[2];
-            const typed = memberMatch[3] || "";
-            const replaceRange = new vscode.Range(
-              position.line,
-              position.character - typed.length,
-              position.line,
-              position.character
-            );
+          // C. Proxy member completion: `serverUnit:update`, `self:useServer("Shop"):update`, or `hud:open`
+          const inlineMemberMatch = linePrefix.match(
+            /(?:self:(useServer|useClient|useShared)|Flite\.(useServer|useShared))\s*\(\s*["']([^"']+)["']\s*\)\s*([:.])\s*([A-Za-z0-9_]*)$/
+          );
+          const varMemberMatch = !inlineMemberMatch
+            ? linePrefix.match(/\b([A-Za-z_][A-Za-z0-9_]*)\s*([:.])\s*([A-Za-z0-9_]*)$/)
+            : null;
+
+          if (inlineMemberMatch || varMemberMatch) {
             const docText = document.getText();
             const inServer = isServerContext(document, docText);
-            const resolved = resolveFliteVar(docText, varName);
-            const unit = resolved ? fliteUnits.get(resolved.key) : null;
+            let unit = null;
+            let sep = ":";
+            let typed = "";
+
+            if (inlineMemberMatch) {
+              const callKind = inlineMemberMatch[1] || inlineMemberMatch[2];
+              const role = callKind === "useClient" ? "client" : callKind === "useShared" ? "shared" : "server";
+              unit = fliteUnits.get(`${role}:${inlineMemberMatch[3]}`);
+              sep = inlineMemberMatch[4];
+              typed = inlineMemberMatch[5] || "";
+            } else if (varMemberMatch) {
+              const resolved = resolveFliteVar(docText, varMemberMatch[1]);
+              unit = resolved ? fliteUnits.get(resolved.key) : null;
+              sep = varMemberMatch[2];
+              typed = varMemberMatch[3] || "";
+            }
+
             if (unit) {
+              const replaceRange = new vscode.Range(
+                position.line,
+                position.character - typed.length,
+                position.line,
+                position.character
+              );
               const items = [];
+              const isRemoteClientCall = !inServer && (unit.role === "server" || unit.role === "shared");
               for (const m of unit.methods) {
+                // Hide non-exposed server methods when calling from a client file
+                if (unit.role === "server" && !inServer && !m.exposed) continue;
+                const params = formatMethodParams(m, inServer && unit.role === "server");
                 const item = new vscode.CompletionItem(m.name, vscode.CompletionItemKind.Method);
-                item.detail = inServer
-                  ? `(${m.args.join(", ")})  [Flite ${unit.name}]`
-                  : `(${m.args.join(", ")}) -> Promise  [Flite ${unit.name}]`;
+                item.detail = isRemoteClientCall
+                  ? `(${params.join(", ")}) -> Promise  [Flite ${unit.name}]`
+                  : `(${params.join(", ")})  [Flite ${unit.name}]`;
                 item.documentation = new vscode.MarkdownString(
-                  `Exposed Flite method on **${unit.name}** (\`${unit.rel}:${m.line + 1}\`)`
+                  `Flite ${m.exposed ? "exposed " : ""}method on **${unit.name}** (\`${unit.rel}:${m.line + 1}\`)`
                 );
                 item.range = replaceRange;
                 item.insertText = new vscode.SnippetString(`${m.name}($0)`);
@@ -388,21 +417,45 @@ function createIntelliSenseProviders(getIndexForUri) {
         const idx = await getIndexForUri(document.uri);
         if (!idx?.fliteUnits || idx.fliteUnits.size === 0) return undefined;
 
-        const callMatch = linePrefix.match(/\b([A-Za-z_][A-Za-z0-9_]*)\s*([:.])\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)$/);
-        if (!callMatch) return undefined;
+        const inlineSig = linePrefix.match(
+          /(?:self:(useServer|useClient|useShared)|Flite\.(useServer|useShared))\s*\(\s*["']([^"']+)["']\s*\)\s*([:.])\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)$/
+        );
+        const varSig = !inlineSig
+          ? linePrefix.match(/\b([A-Za-z_][A-Za-z0-9_]*)\s*([:.])\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)$/)
+          : null;
+        if (!inlineSig && !varSig) return undefined;
 
         const docText = document.getText();
-        const resolved = resolveFliteVar(docText, callMatch[1]);
-        const unit = resolved ? idx.fliteUnits.get(resolved.key) : null;
+        const inServer = isServerContext(document, docText);
+        let unit = null;
+        let sep = ":";
+        let methodName = "";
+        let argsText = "";
+
+        if (inlineSig) {
+          const callKind = inlineSig[1] || inlineSig[2];
+          const role = callKind === "useClient" ? "client" : callKind === "useShared" ? "shared" : "server";
+          unit = idx.fliteUnits.get(`${role}:${inlineSig[3]}`);
+          sep = inlineSig[4];
+          methodName = inlineSig[5];
+          argsText = inlineSig[6] || "";
+        } else if (varSig) {
+          const resolved = resolveFliteVar(docText, varSig[1]);
+          unit = resolved ? idx.fliteUnits.get(resolved.key) : null;
+          sep = varSig[2];
+          methodName = varSig[3];
+          argsText = varSig[4] || "";
+        }
         if (!unit) return undefined;
 
-        const meth = unit.methods.find((m) => m.name === callMatch[3]);
+        const meth = unit.methods.find((m) => m.name === methodName);
         if (!meth) return undefined;
 
-        const activeArg = (callMatch[4].match(/,/g) || []).length;
-        const ret = isServerContext(document, docText) ? "" : " -> Promise";
-        const paramLabels = meth.args.map((t, i) => `arg${i + 1}: ${t}`);
-        const sigLabel = `${unit.name}${callMatch[2]}${meth.name}(${paramLabels.join(", ")})${ret}`;
+        const activeArg = (argsText.match(/,/g) || []).length;
+        const isRemoteClientCall = !inServer && (unit.role === "server" || unit.role === "shared");
+        const ret = isRemoteClientCall ? " -> Promise" : "";
+        const paramLabels = formatMethodParams(meth, inServer && unit.role === "server");
+        const sigLabel = `${unit.name}${sep}${meth.name}(${paramLabels.join(", ")})${ret}`;
 
         const sig = new vscode.SignatureInformation(
           sigLabel,

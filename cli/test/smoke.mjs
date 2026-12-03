@@ -198,63 +198,141 @@ try {
   const classicDeps = installFliteDependencies(classicRoot, classicArch, { dryRun: true });
   assert.ok(classicDeps.planned[0].cmd.endsWith("src/Shared/Libraries/Echo"));
 
-  // 12. Flite type-checking diagnostics (arg type mismatch, arg count, unknown method/unit/state)
+  // 12. Flite type-checking diagnostics (arg type mismatch, arg count, unknown method/unit/state, custom types, multiline, inline, client/server, duplicates, missing allow)
   const origLoad = Module._load;
   Module._load = function (req, parent, isMain) {
     if (req === "vscode") {
+      class Position {
+        constructor(l, c) { this.line = l; this.character = c; }
+      }
+      class Range {
+        constructor(a, b, c, d) {
+          if (a instanceof Position) { this.start = a; this.end = b; }
+          else { this.start = new Position(a, b); this.end = new Position(c, d); }
+        }
+      }
       return {
-        Range: class {
-          constructor(a, b, c, d) {
-            this.start = { line: a, character: b };
-            this.end = { line: c, character: d };
-          }
-        },
-        Diagnostic: class {
-          constructor(r, m, s) {
-            this.range = r;
-            this.message = m;
-            this.severity = s;
-          }
-        },
+        Position,
+        Range,
+        Diagnostic: class { constructor(r, m, s) { this.range = r; this.message = m; this.severity = s; } },
         DiagnosticSeverity: { Error: 0, Warning: 1 },
       };
     }
     return origLoad.apply(this, arguments);
   };
   try {
+    // Add custom types, client methods, non-exposed server methods, t.* validators, and duplicate unit to fliteRoot
+    fs.writeFileSync(
+      path.join(fliteRoot, "src/Features/Coins/Types.luau"),
+      [
+        'export type Tab = "shop" | "inventory"',
+        "export type ItemData = { id: string, qty: number, tag: string? }",
+        "return {}",
+      ].join("\n"),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(fliteRoot, "src/Features/Coins/HUDClient.luau"),
+      [
+        'return Flite.client("HUD", function(self)',
+        "  function self:open(tab: Tab, count: number?)",
+        "  end",
+        "end)",
+      ].join("\n"),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(fliteRoot, "src/Features/Coins/ShopServer.luau"),
+      [
+        'return Flite.server("Shop", function(self)',
+        "  function self:secretGrant(player: Player, amount: number)",
+        "  end",
+        '  self:expose("buy", { args = { "ItemData", t.optional(t.number) } }, function(_self, player, item: ItemData, discount: number?)',
+        "  end)",
+        "end)",
+      ].join("\n"),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(fliteRoot, "src/Features/Coins/ShopDupServer.luau"),
+      'return Flite.server("Shop", function(self) end)\n',
+      "utf8"
+    );
+
+    const richIdx = generateFliteTypes(fliteRoot, fliteArch).idx;
+    assert.equal(richIdx.exportedTypes.get("Tab")?.kind, "union");
+    assert.equal(richIdx.exportedTypes.get("ItemData")?.kind, "table");
+    assert.equal(richIdx.duplicateUnits.length, 1);
+    assert.deepEqual(richIdx.fliteUnits.get("shared:Coins").methods[0].args, ["number"]);
+    assert.deepEqual(richIdx.fliteUnits.get("client:HUD").methods[0].args, ["Tab", "number?"]);
+
     const req = Module.createRequire(import.meta.url);
     const { analyzeDocument } = req("../../vscode-extension/src/diagnostics.js");
-    const sample = [
-      'return Flite.client("Coins", function(self)',
-      '  local serverUnit = self:useServer("Coins")',
+
+    // 12a. Client-side checks: arg types, multiline, inline chained, client-to-client, shared, custom struct/union, non-exposed server method
+    const clientSample = [
+      'return Flite.client("TestClient", function(self)',
+      '  local coins = self:useServer("Coins")',
+      '  local shop = self:useServer("Shop")',
+      '  local hud = self:useClient("HUD")',
+      '  local coinsShared = self:useShared("Coins")',
       '  local badUnit = self:useServer("Missing")',
       '  local badState = self:useState("Coins", "typo")',
-      "  local ok = serverUnit.update(42)",
-      '  local badType = serverUnit.update("string")',
+      "  coins.update(42)",
+      '  coins.update("string")',
+      "  coins:update(",
+      '    "multiline-bad"',
+      "  )",
+      '  self:useServer("Coins"):update("inline-bad")',
       '  local strVar = "hello"',
-      "  local badVar = serverUnit:update(strVar)",
-      "  local badArity = serverUnit:update()",
-      "  local badMeth = serverUnit:nope(1)",
+      "  coins:update(strVar)",
+      "  coins:update()",
+      "  coins:nope(1)",
+      '  coinsShared:compute(10)',
+      '  coinsShared:compute("bad-shared")',
+      '  hud:open("shop")',
+      '  hud:open("typo-tab")',
+      '  shop:buy({ id = "sword", qty = 2 })',
+      '  shop:buy({ id = "sword" })',
+      '  shop:buy({ id = "sword", qty = "two" })',
+      '  shop:buy("not-a-table")',
+      "  shop:secretGrant(100)",
       "end)",
     ].join("\n");
-    const diags = analyzeDocument(
-      { uri: { fsPath: path.join(fliteRoot, "src/Features/Coins/CoinsClient.luau") }, getText: () => sample },
-      fliteSync.idx
+    const clientDiags = analyzeDocument(
+      { uri: { fsPath: path.join(fliteRoot, "src/Features/Coins/TestClient.luau") }, getText: () => clientSample },
+      richIdx
     );
-    const codes = diags.map((d) => d.code).sort();
+    const codes = clientDiags.map((d) => d.code).sort();
     assert.deepEqual(codes, [
       "flite/arg-count",
-      "flite/arg-type",
-      "flite/arg-type",
-      "flite/unknown-method",
-      "flite/unknown-state",
-      "flite/unknown-unit",
+      "flite/arg-type", // coins.update("string")
+      "flite/arg-type", // multiline coins:update("multiline-bad")
+      "flite/arg-type", // inline self:useServer("Coins"):update("inline-bad")
+      "flite/arg-type", // coins:update(strVar)
+      "flite/arg-type", // coinsShared:compute("bad-shared")
+      "flite/arg-type", // hud:open("typo-tab")
+      "flite/arg-type", // shop:buy({ id = "sword" }) missing qty
+      "flite/arg-type", // shop:buy({ id = "sword", qty = "two" }) wrong field type
+      "flite/arg-type", // shop:buy("not-a-table")
+      "flite/not-exposed", // shop:secretGrant(100)
+      "flite/unknown-method", // coins:nope(1)
+      "flite/unknown-state", // self:useState("Coins", "typo")
+      "flite/unknown-unit", // self:useServer("Missing")
     ]);
+
+    // 12b. Server-side checks: duplicate Flite.server("Shop") + missing `allow` on expose
+    const shopSrc = fs.readFileSync(path.join(fliteRoot, "src/Features/Coins/ShopServer.luau"), "utf8");
+    const serverDiags = analyzeDocument(
+      { uri: { fsPath: path.join(fliteRoot, "src/Features/Coins/ShopServer.luau") }, getText: () => shopSrc },
+      richIdx
+    );
+    assert.deepEqual(serverDiags.map((d) => d.code).sort(), ["flite/duplicate-unit", "flite/missing-allow"]);
   } finally {
     Module._load = origLoad;
   }
 
-  console.log("ALL SMOKE TESTS PASSED (v0.4.0: All 5 Flite-powered architectures + Flite type diagnostics)");
+  console.log("ALL SMOKE TESTS PASSED (v0.4.0: All 5 Flite architectures + full type/custom-type/security diagnostics)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
