@@ -450,6 +450,25 @@ function activate(context) {
 
   const renameSub = vscode.workspace.onDidRenameFiles(autoSync);
 
+  // Regenerate CraftTypes.luau whenever any .luau file is saved (debounced, skipping CraftTypes.luau itself)
+  let saveTimer = null;
+  const saveSub = vscode.workspace.onDidSaveTextDocument((doc) => {
+    const fsPath = doc.uri.fsPath;
+    if (!fsPath.endsWith(".luau") || fsPath.endsWith("CraftTypes.luau")) return;
+    invalidateIndex();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      if (!vscode.workspace.getConfiguration("rbxcraft").get("autoSync", true)) return;
+      const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      if (!root) return;
+      const [engine, indexer] = await Promise.all([getEngine(), getIndexer()]);
+      const arch = engine.readArchitecture(root);
+      if (arch) {
+        cachedIndex = indexer.generateCraftTypes(root, arch).idx;
+      }
+    }, 250);
+  });
+
   // Sync automatically on startup so existing projects immediately get sourcemap.json & CraftTypes.luau
   autoSync();
 
@@ -465,6 +484,7 @@ function activate(context) {
     archWatcher,
     srcWatcher,
     renameSub,
+    saveSub,
     ...intelliSenseDisposables
   );
 }
