@@ -75,6 +75,7 @@ async function cmdSwitch(pos, flags) {
   const keys = Object.keys(PRESETS);
   let chosen = pos[0];
   let clean = !!flags.clean;
+  let backup = !!flags.backup;
 
   if (!chosen) {
     const rl = readline.createInterface({ input, output });
@@ -82,15 +83,22 @@ async function cmdSwitch(pos, flags) {
     keys.forEach((k, i) => console.log(`  [${i + 1}] ${k.padEnd(15)} — ${PRESETS[k].description}`));
     const ans = (await rl.question(`\nSelect (1-${keys.length}): `)).trim();
     chosen = keys[Number(ans) - 1] || ans;
-    if (!flags.clean) {
-      const clearAns = (await rl.question("Clear existing src/ files for a clean switch? (y/N): ")).trim().toLowerCase();
-      clean = clearAns === "y" || clearAns === "yes";
+    if (!flags.clean && !flags.backup) {
+      console.log("\nHow should existing src/ files be handled?");
+      console.log("  [1] Keep existing src/ files");
+      console.log("  [2] Backup to .rbxcraft-backup/ & clean switch (Recommended)");
+      console.log("  [3] Delete src/ permanently & clean switch");
+      const modeAns = (await rl.question("Select (1-3) [1]: ")).trim();
+      if (modeAns === "2") backup = true;
+      else if (modeAns === "3") clean = true;
     }
     rl.close();
   }
 
-  const arch = switchArchitecture(root, chosen, { keepCustomKinds: !!flags["keep-custom"], clean });
-  console.log(`Switched project architecture: ${current.architecture} -> ${chosen}${clean ? " (cleared src/)" : ""}`);
+  const arch = switchArchitecture(root, chosen, { keepCustomKinds: !!flags["keep-custom"], clean, backup });
+  console.log(`Switched project architecture: ${current.architecture} -> ${chosen}`);
+  if (arch._backupDir) console.log(`Backup saved to: ${arch._backupDir}`);
+  else if (clean) console.log(`Cleared existing src/ files.`);
   console.log(`Available "make" kinds (${Object.keys(arch.kinds).length}): ${Object.keys(arch.kinds).join(", ")}`);
 }
 
@@ -198,7 +206,7 @@ rbxcraft — Schema-driven Roblox Architecture Scaffolder & Generator
 Commands:
   rbxcraft init [preset] [--dir <path>]     Initialize a new Roblox project with chosen architecture
                                             Presets: feature-sliced, vcs, ecs, classic, custom
-  rbxcraft switch [preset] [--clean] [--keep-custom]  Switch architecture (optionally clear src/)
+  rbxcraft switch [preset] [--backup|--clean] [--keep-custom]  Switch architecture (keep, backup, or clear src/)
   rbxcraft make [kind] [Name] [--force]     Generate files for a kind (adapts to architecture.json)
   rbxcraft add-kind [flags]                 Add a custom class/file rule to architecture.json
   rbxcraft list                             List active architecture & make kinds

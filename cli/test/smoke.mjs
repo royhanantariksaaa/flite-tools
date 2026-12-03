@@ -55,14 +55,15 @@ try {
   assert.ok(switched.kinds.service);
   assert.ok(fs.existsSync(path.join(custRoot, "src/Weapons/Excalibur/Config.luau")));
 
-  // 5. Clean Switch Architecture (clears src/ and starts fresh in ECS)
-  const cleaned = switchArchitecture(custRoot, "ecs", { clean: true });
-  assert.equal(cleaned.architecture, "ecs");
-  assert.equal(Object.keys(cleaned.kinds).length, 3);
+  // 5. Backup & Clean Switch Architecture (backs up src/ into .rbxcraft-backup/ and starts fresh in ECS)
+  const backed = switchArchitecture(custRoot, "ecs", { backup: true });
+  assert.equal(backed.architecture, "ecs");
+  assert.equal(Object.keys(backed.kinds).length, 3);
+  assert.ok(backed._backupDir && fs.existsSync(path.join(backed._backupDir, "src/Weapons/Excalibur/Config.luau")));
   assert.equal(fs.existsSync(path.join(custRoot, "src/Weapons")), false);
   assert.equal(fs.existsSync(path.join(custRoot, "src/Libraries")), true);
 
-  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom add-kind, Switch & Clean Switch)");
+  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom add-kind, Switch & Backup Switch)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

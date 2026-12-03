@@ -340,13 +340,39 @@ export function initProject(root, presetKey, projectName) {
   return arch;
 }
 
-export function switchArchitecture(root, presetKey, { keepCustomKinds = false, clean = false } = {}) {
+function makeBackupFolderName(archName) {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  return `${archName || "project"}-${stamp}`;
+}
+
+export function backupProjectFiles(root, archName) {
+  const backupRoot = path.join(root, ".rbxcraft-backup");
+  const backupDir = path.join(backupRoot, makeBackupFolderName(archName));
+  fs.mkdirSync(backupDir, { recursive: true });
+
+  for (const item of ["src", ARCH_FILE, "default.project.json"]) {
+    const srcPath = path.join(root, item);
+    if (fs.existsSync(srcPath)) {
+      fs.cpSync(srcPath, path.join(backupDir, item), { recursive: true });
+    }
+  }
+  return backupDir;
+}
+
+export function switchArchitecture(root, presetKey, { keepCustomKinds = false, clean = false, backup = false } = {}) {
   const preset = PRESETS[presetKey];
   if (!preset) throw new Error(`Unknown preset "${presetKey}".`);
   const existing = readArchitecture(root);
   const projectName = existing?.projectName || path.basename(root);
 
-  if (clean) {
+  let backupDir = null;
+  if (backup) {
+    backupDir = backupProjectFiles(root, existing?.architecture);
+  }
+
+  if (clean || backup) {
     const srcDir = path.join(root, "src");
     if (fs.existsSync(srcDir)) {
       fs.rmSync(srcDir, { recursive: true, force: true });
@@ -374,6 +400,7 @@ export function switchArchitecture(root, presetKey, { keepCustomKinds = false, c
     fs.mkdirSync(path.join(root, relFolder), { recursive: true });
   }
   syncProjectJson(root, arch);
+  if (backupDir) arch._backupDir = backupDir;
   return arch;
 }
 

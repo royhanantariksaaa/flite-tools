@@ -166,16 +166,25 @@ function activate(context) {
     const modePick = await vscode.window.showQuickPick(
       [
         {
+          label: "Backup & clean switch (Recommended)",
+          description: "Copies src/ to .rbxcraft-backup/",
+          detail: "Backs up existing src/ + config inside this project folder, then scaffolds a fresh architecture",
+          clean: false,
+          backup: true,
+        },
+        {
           label: "Keep existing src/ files",
           description: "Safe switch",
           detail: "Updates architecture.json and default.project.json without deleting existing scripts",
           clean: false,
+          backup: false,
         },
         {
-          label: "Clean switch (clear src/ folder)",
-          description: "Fresh slate",
-          detail: "Deletes src/ and scaffolds clean starter folders for the new architecture",
+          label: "Clean switch (delete src/ without backup)",
+          description: "Permanent delete",
+          detail: "Deletes src/ permanently and scaffolds clean starter folders for the new architecture",
           clean: true,
+          backup: false,
         },
       ],
       { placeHolder: "How should RbxCraft handle existing files in src/?" }
@@ -184,11 +193,11 @@ function activate(context) {
 
     if (modePick.clean) {
       const confirm = await vscode.window.showWarningMessage(
-        `This will delete all files inside src/ and switch to "${selected.key}". Continue?`,
+        `This will permanently delete all files inside src/ without a backup and switch to "${selected.key}". Continue?`,
         { modal: true },
-        "Clear src/ & Switch"
+        "Delete src/ & Switch"
       );
-      if (confirm !== "Clear src/ & Switch") return;
+      if (confirm !== "Delete src/ & Switch") return;
     }
 
     let keepCustomKinds = false;
@@ -209,10 +218,16 @@ function activate(context) {
     const next = engine.switchArchitecture(root, selected.key, {
       keepCustomKinds,
       clean: modePick.clean,
+      backup: modePick.backup,
     });
     tree.refresh();
+    const note = next._backupDir
+      ? ` (backed up to ${path.relative(root, next._backupDir)})`
+      : modePick.clean
+        ? " (cleared src/)"
+        : "";
     vscode.window.showInformationMessage(
-      `RbxCraft: Switched to "${selected.key}"${modePick.clean ? " (cleared src/)" : ""} (${Object.keys(next.kinds).length} make kinds).`
+      `RbxCraft: Switched to "${selected.key}"${note} (${Object.keys(next.kinds).length} make kinds).`
     );
   });
 
