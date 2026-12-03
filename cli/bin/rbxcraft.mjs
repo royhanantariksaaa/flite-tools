@@ -15,6 +15,7 @@ import {
   makeKind,
   addKindRule,
 } from "../src/engine.mjs";
+import { generateCraftTypes } from "../src/indexer.mjs";
 
 function parseArgs(argv) {
   const pos = [];
@@ -211,6 +212,7 @@ Commands:
   rbxcraft add-kind [flags]                 Add a custom class/file rule to architecture.json
   rbxcraft list                             List active architecture & make kinds
   rbxcraft sync [--dry-run]                 Compile default.project.json from architecture.json
+  rbxcraft types                            Generate src/Libraries/CraftTypes.luau from project index
   rbxcraft dev [--no-argon]                 Watch files, auto-sync project.json, and run argon serve
 `);
 }
@@ -226,13 +228,23 @@ async function main() {
   if (cmd === "add-kind") return cmdAddKind(flags);
   if (cmd === "list") return cmdList(flags);
   if (cmd === "dev") return cmdDev(flags);
+  if (cmd === "types") {
+    const root = getRoot(flags);
+    const arch = requireArch(root);
+    const { outRel, idx } = generateCraftTypes(root, arch);
+    console.log(
+      `Generated ${outRel} (${idx.cssClasses.size} CSS classes, ${idx.stores.size} stores, ${idx.tags.size} tags)`
+    );
+    return;
+  }
   if (cmd === "sync") {
     const root = getRoot(flags);
     const arch = requireArch(root);
     if (flags["dry-run"]) console.log(JSON.stringify(compileProjectJson(root, arch), null, 2));
     else {
       syncProjectJson(root, arch);
-      console.log(`Synced default.project.json (${arch.architecture})`);
+      generateCraftTypes(root, arch);
+      console.log(`Synced default.project.json & CraftTypes.luau (${arch.architecture})`);
     }
     return;
   }

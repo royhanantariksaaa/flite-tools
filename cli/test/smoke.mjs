@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { initProject, switchArchitecture, makeKind, addKindRule, compileProjectJson } from "../src/engine.mjs";
+import { generateCraftTypes } from "../src/indexer.mjs";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rbxcraft-smoke-"));
 
@@ -63,7 +64,22 @@ try {
   assert.equal(fs.existsSync(path.join(custRoot, "src/Weapons")), false);
   assert.equal(fs.existsSync(path.join(custRoot, "src/Libraries")), true);
 
-  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom add-kind, Switch & Backup Switch)");
+  // 6. Project Indexer & CraftTypes.luau codegen
+  fs.mkdirSync(path.join(vcsRoot, "src/UI"), { recursive: true });
+  fs.writeFileSync(
+    path.join(vcsRoot, "src/UI/Theme.luau"),
+    `local Theme = UI.css({ rules = { [".hud-pill"] = { BackgroundTransparency = 0.1 }, [".title"] = { TextSize = 18 } } })\nlocal coins = Sync.playerStore("Obby_Coins", 0)\nCollectionService:GetTagged("KillBrick")\n`,
+    "utf8"
+  );
+  const { outFull, idx } = generateCraftTypes(vcsRoot, vcsArch);
+  const typesText = fs.readFileSync(outFull, "utf8");
+  assert.ok(idx.cssClasses.has("hud-pill") && idx.cssClasses.has("title"));
+  assert.ok(typesText.includes('export type CssClass = "hud-pill" | "title"'));
+  assert.ok(typesText.includes('export type StoreName = "Obby_Coins"'));
+  assert.ok(typesText.includes('export type TagName = "KillBrick"'));
+  assert.ok(typesText.includes('export type ServiceName = "Economy"'));
+
+  console.log("ALL SMOKE TESTS PASSED (VCS, Feature-Sliced, Custom, Switch/Backup, Indexer & CraftTypes)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

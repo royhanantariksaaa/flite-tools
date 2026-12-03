@@ -1,6 +1,7 @@
 const vscode = require("vscode");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { createIntelliSenseProviders } = require("./intellisense");
 
 let enginePromise = null;
 function getEngine() {
@@ -9,6 +10,15 @@ function getEngine() {
     enginePromise = import(pathToFileURL(enginePath).href);
   }
   return enginePromise;
+}
+
+let indexerPromise = null;
+function getIndexer() {
+  if (!indexerPromise) {
+    const indexerPath = path.resolve(__dirname, "./indexer.mjs");
+    indexerPromise = import(pathToFileURL(indexerPath).href);
+  }
+  return indexerPromise;
 }
 
 function getWorkspaceRoot() {
@@ -72,6 +82,11 @@ class RbxCraftTreeProvider {
     syncItem.iconPath = new vscode.ThemeIcon("sync");
     syncItem.command = { command: "rbxcraft.sync", title: "Sync default.project.json" };
     items.push(syncItem);
+
+    const typesItem = new vscode.TreeItem("Generate CraftTypes.luau", vscode.TreeItemCollapsibleState.None);
+    typesItem.iconPath = new vscode.ThemeIcon("symbol-interface");
+    typesItem.command = { command: "rbxcraft.types", title: "Generate CraftTypes.luau" };
+    items.push(typesItem);
 
     return items;
   }
@@ -367,7 +382,38 @@ function activate(context) {
     vscode.window.showInformationMessage(`RbxCraft: Synced default.project.json (${arch.architecture}).`);
   });
 
+  // Command: Generate CraftTypes.luau
+  const cmdTypes = vscode.commands.registerCommand("rbxcraft.types", async () => {
+    const root = getWorkspaceRoot();
+    if (!root) return;
+    const [engine, indexer] = await Promise.all([getEngine(), getIndexer()]);
+    const arch = engine.readArchitecture(root);
+    const { outRel, idx } = indexer.generateCraftTypes(root, arch);
+    cachedIndex = idx;
+    vscode.window.showInformationMessage(
+      `RbxCraft: Generated ${outRel} (${idx.cssClasses.size} CSS classes, ${idx.stores.size} stores, ${idx.tags.size} tags).`
+    );
+  });
+
+  // Live cached project index for Luau IntelliSense (Completion + Hover + Go-to-Definition)
+  let cachedIndex = null;
+  const getLiveIndex = async () => {
+    if (cachedIndex) return cachedIndex;
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root) return null;
+    const [engine, indexer] = await Promise.all([getEngine(), getIndexer()]);
+    const arch = engine.readArchitecture(root);
+    cachedIndex = indexer.indexProject(root, arch);
+    return cachedIndex;
+  };
+  const invalidateIndex = () => {
+    cachedIndex = null;
+  };
+
+  const intelliSenseDisposables = createIntelliSenseProviders(getLiveIndex);
+
   const refreshAll = () => {
+    invalidateIndex();
     tree.refresh();
     updateStatusBar();
   };
@@ -381,17 +427,34 @@ function activate(context) {
 
   const srcWatcher = vscode.workspace.createFileSystemWatcher("**/src/**/*.luau");
   const autoSync = async () => {
+    invalidateIndex();
     if (!vscode.workspace.getConfiguration("rbxcraft").get("autoSync", true)) return;
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!root) return;
-    const engine = await getEngine();
+    const [engine, indexer] = await Promise.all([getEngine(), getIndexer()]);
     const arch = engine.readArchitecture(root);
-    if (arch) engine.syncProjectJson(root, arch);
+    if (arch) {
+      engine.syncProjectJson(root, arch);
+      cachedIndex = indexer.generateCraftTypes(root, arch).idx;
+    }
   };
   srcWatcher.onDidCreate(autoSync);
   srcWatcher.onDidDelete(autoSync);
+  srcWatcher.onDidChange(invalidateIndex);
 
-  context.subscriptions.push(statusBar, cmdInit, cmdSwitch, cmdMake, cmdAddKind, cmdSync, cmdRefresh, archWatcher, srcWatcher);
+  context.subscriptions.push(
+    statusBar,
+    cmdInit,
+    cmdSwitch,
+    cmdMake,
+    cmdAddKind,
+    cmdSync,
+    cmdTypes,
+    cmdRefresh,
+    archWatcher,
+    srcWatcher,
+    ...intelliSenseDisposables
+  );
 }
 
 function deactivate() {}

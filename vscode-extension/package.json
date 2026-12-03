@@ -2,7 +2,7 @@
   "name": "rbxcraft-vscode",
   "displayName": "RbxCraft — Roblox Architecture & Generators",
   "description": "Laravel Artisan-style architecture scaffolder, dynamic 'Make' generators, and Argon/Rojo project.json router for Roblox",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "royhanantariksaaa",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -17,13 +17,15 @@
     "argon",
     "architecture",
     "generator",
-    "scaffolding"
+    "scaffolding",
+    "intellisense"
   ],
   "engines": {
     "vscode": "^1.85.0"
   },
-  "categories": ["Other", "Snippets"],
+  "categories": ["Other", "Snippets", "Programming Languages"],
   "activationEvents": [
+    "onLanguage:luau",
     "workspaceContains:architecture.json",
     "workspaceContains:default.project.json",
     "onCommand:rbxcraft.init",
@@ -31,11 +33,12 @@
     "onCommand:rbxcraft.make",
     "onCommand:rbxcraft.addKind",
     "onCommand:rbxcraft.sync",
+    "onCommand:rbxcraft.types",
     "onView:rbxcraft.explorer"
   ],
   "main": "./src/extension.js",
   "scripts": {
-    "sync-engine": "node -e \"require('fs').copyFileSync('../cli/src/engine.mjs', 'src/engine.mjs')\"",
+    "sync-engine": "node -e \"const fs=require('fs');fs.copyFileSync('../cli/src/engine.mjs','src/engine.mjs');fs.copyFileSync('../cli/src/indexer.mjs','src/indexer.mjs')\"",
     "package": "npm run sync-engine && npx --yes @vscode/vsce package"
   },
   "contributes": {
@@ -87,6 +90,11 @@
         "command": "rbxcraft.sync",
         "title": "RbxCraft: Sync default.project.json",
         "icon": "$(sync)"
+      },
+      {
+        "command": "rbxcraft.types",
+        "title": "RbxCraft: Generate CraftTypes.luau",
+        "icon": "$(symbol-interface)"
       },
       {
         "command": "rbxcraft.refresh",
