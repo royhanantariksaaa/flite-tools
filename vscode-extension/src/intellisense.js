@@ -63,20 +63,32 @@ function createIntelliSenseProviders(getIndexForUri) {
         if (fliteUnits && fliteUnits.size > 0) {
           // A. Second arg of self:useState("Unit", "|") or self:useState(unitVar, "|")
           const stateFieldMatch = linePrefix.match(
-            /:useState\s*\(\s*(?:["']([^"']+)["']|([A-Za-z_][A-Za-z0-9_]*))\s*,\s*["'][^"']*$/
+            /:useState\s*\(\s*(?:["']([^"']+)["']|([A-Za-z_][A-Za-z0-9_]*))\s*,\s*["']([^"']*)$/
           );
           if (stateFieldMatch) {
+            const typed = stateFieldMatch[3] || "";
+            const replaceRange = new vscode.Range(
+              position.line,
+              position.character - typed.length,
+              position.line,
+              position.character
+            );
             const targetKey = stateFieldMatch[1]
               ? `server:${stateFieldMatch[1]}`
               : resolveFliteVar(document.getText(), stateFieldMatch[2])?.key;
             const unit = targetKey ? fliteUnits.get(targetKey) : null;
             if (unit && unit.states.length) {
-              return unit.states.map((st) => {
+              return unit.states.map((st, i) => {
                 const item = new vscode.CompletionItem(st.name, vscode.CompletionItemKind.Field);
                 item.detail = `Flite ${st.kind} (${unit.name})`;
                 item.documentation = new vscode.MarkdownString(
                   `**${unit.name}.${st.name}** — \`${st.kind}\`\n\nDefined in \`${unit.rel}:${st.line + 1}\``
                 );
+                item.range = replaceRange;
+                item.insertText = st.name;
+                item.filterText = st.name;
+                item.sortText = `0_${st.name}`;
+                if (i === 0) item.preselect = true;
                 return item;
               });
             }
@@ -84,10 +96,17 @@ function createIntelliSenseProviders(getIndexForUri) {
 
           // B. First arg of Flite.useServer / Flite.useShared / self:useServer / self:useClient / self:useShared / self:useState
           const fliteLookupMatch = linePrefix.match(
-            /(?:Flite\.(useServer|useShared)|:(useServer|useClient|useShared|useState))\s*\(\s*["'][^"']*$/
+            /(?:Flite\.(useServer|useShared)|:(useServer|useClient|useShared|useState))\s*\(\s*["']([^"']*)$/
           );
           if (fliteLookupMatch) {
             const callKind = fliteLookupMatch[1] || fliteLookupMatch[2];
+            const typed = fliteLookupMatch[3] || "";
+            const replaceRange = new vscode.Range(
+              position.line,
+              position.character - typed.length,
+              position.line,
+              position.character
+            );
             const wantedRole =
               callKind === "useClient" ? "client" : callKind === "useShared" ? "shared" : "server";
             const items = [];
@@ -96,16 +115,28 @@ function createIntelliSenseProviders(getIndexForUri) {
               const item = new vscode.CompletionItem(unit.name, vscode.CompletionItemKind.Module);
               item.detail = `Flite.${unit.role} (${unit.rel})`;
               item.documentation = formatFliteUnitDoc(unit);
+              item.range = replaceRange;
+              item.insertText = unit.name;
+              item.filterText = unit.name;
+              item.sortText = `0_${unit.name}`;
+              if (items.length === 0) item.preselect = true;
               items.push(item);
             }
             if (items.length) return items;
           }
 
           // C. Proxy member completion: `serverUnit:update` or `serverUnit.value`
-          const memberMatch = linePrefix.match(/\b([A-Za-z_][A-Za-z0-9_]*)\s*([:.])\s*[A-Za-z0-9_]*$/);
+          const memberMatch = linePrefix.match(/\b([A-Za-z_][A-Za-z0-9_]*)\s*([:.])\s*([A-Za-z0-9_]*)$/);
           if (memberMatch) {
             const varName = memberMatch[1];
             const sep = memberMatch[2];
+            const typed = memberMatch[3] || "";
+            const replaceRange = new vscode.Range(
+              position.line,
+              position.character - typed.length,
+              position.line,
+              position.character
+            );
             const docText = document.getText();
             const inServer = isServerContext(document, docText);
             const resolved = resolveFliteVar(docText, varName);
@@ -120,7 +151,11 @@ function createIntelliSenseProviders(getIndexForUri) {
                 item.documentation = new vscode.MarkdownString(
                   `Exposed Flite method on **${unit.name}** (\`${unit.rel}:${m.line + 1}\`)`
                 );
+                item.range = replaceRange;
+                item.insertText = new vscode.SnippetString(`${m.name}($0)`);
+                item.filterText = m.name;
                 item.sortText = `0_${m.name}`;
+                if (items.length === 0) item.preselect = true;
                 items.push(item);
               }
               if (sep === ".") {
@@ -130,7 +165,11 @@ function createIntelliSenseProviders(getIndexForUri) {
                   item.documentation = new vscode.MarkdownString(
                     `Replicated Flite state on **${unit.name}** (\`${unit.rel}:${st.line + 1}\`)`
                   );
+                  item.range = replaceRange;
+                  item.insertText = st.name;
+                  item.filterText = st.name;
                   item.sortText = `1_${st.name}`;
+                  if (items.length === 0) item.preselect = true;
                   items.push(item);
                 }
                 for (const sig of unit.signals) {
@@ -139,7 +178,11 @@ function createIntelliSenseProviders(getIndexForUri) {
                   item.documentation = new vscode.MarkdownString(
                     `Flite signal on **${unit.name}** (\`${unit.rel}:${sig.line + 1}\`)`
                   );
+                  item.range = replaceRange;
+                  item.insertText = sig.name;
+                  item.filterText = sig.name;
                   item.sortText = `2_${sig.name}`;
+                  if (items.length === 0) item.preselect = true;
                   items.push(item);
                 }
               }
