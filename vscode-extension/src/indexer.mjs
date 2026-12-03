@@ -59,6 +59,7 @@ export function indexProject(root, arch) {
   const cssClasses = new Map(); // className -> { className, rel, full, line, body }
   const stores = new Map(); // storeName -> { name, rel, full, line }
   const tags = new Map(); // tagName -> { name, rel, full, line }
+  const fliteUnits = new Map(); // unitName -> { name, role, rel, full, line, states, signals, methods }
   const entitiesByKind = new Map(); // kind -> Map<name, { kind, name, rel, full, target }>
 
   // 1. Match architecture.json kinds against real files
@@ -93,10 +94,14 @@ export function indexProject(root, arch) {
     }
   }
 
-  // 2. Scan Luau files for UI.css rules, Sync.playerStore, and CollectionService tags
+  // 2. Scan Luau files for UI.css rules, Sync.playerStore, CollectionService tags, and Flite units
   const cssRuleRe = /\[\s*["']\.([A-Za-z0-9_-]+)["']\s*\]\s*=\s*\{/g;
   const storeRe = /Sync\.playerStore\s*\(\s*["']([^"']+)["']/g;
   const tagRe = /(?:GetTagged|AddTag|HasTag|GetInstanceAddedSignal)\s*\(\s*(?:[^,"')]+,\s*)?["']([^"']+)["']/g;
+  const fliteUnitRe = /\bFlite\.(server|client|shared)\s*\(\s*["']([^"']+)["']/g;
+  const fliteStateRe = /:use(MapState|ValueState|ChannelState|ComputedState|GlobalValue)\s*\(\s*(?:["']([^"']+)["']|\{([\s\S]*?)\})/g;
+  const fliteSignalRe = /:use(Signal|UnreliableSignal|GlobalSignal)\s*\(\s*["']([^"']+)["']/g;
+  const fliteExposeRe = /:expose\s*\(\s*(?:["']([^"']+)["']|\{([^}]*)\})(\s*,\s*\{)?/g;
 
   for (const file of files) {
     if (file.rel.endsWith("CraftTypes.luau")) continue;
@@ -128,9 +133,83 @@ export function indexProject(root, arch) {
     while ((m = tagRe.exec(text)) !== null) {
       tags.set(m[1], { name: m[1], rel: file.rel, full: file.full, line: lineOfIndex(text, m.index) });
     }
+
+    // Scan Flite.server / Flite.client / Flite.shared declarations in this file
+    const unitMatches = [];
+    while ((m = fliteUnitRe.exec(text)) !== null) {
+      unitMatches.push({ role: m[1], name: m[2], index: m.index, line: lineOfIndex(text, m.index) });
+    }
+
+    for (let u = 0; u < unitMatches.length; u++) {
+      const unit = unitMatches[u];
+      const sliceEnd = u + 1 < unitMatches.length ? unitMatches[u + 1].index : text.length;
+      const body = text.slice(unit.index, sliceEnd);
+      const states = [];
+      const signals = [];
+      const methods = [];
+
+      fliteStateRe.lastIndex = 0;
+      let sm;
+      while ((sm = fliteStateRe.exec(body)) !== null) {
+        const kind = sm[1];
+        const absLine = lineOfIndex(text, unit.index + sm.index);
+        if (sm[2]) {
+          states.push({ name: sm[2], kind, line: absLine });
+        } else if (sm[3]) {
+          const keyRe = /\b([A-Za-z_][A-Za-z0-9_]*)\s*=/g;
+          let km;
+          while ((km = keyRe.exec(sm[3])) !== null) {
+            states.push({ name: km[1], kind, line: absLine });
+          }
+        }
+      }
+
+      fliteSignalRe.lastIndex = 0;
+      let sigm;
+      while ((sigm = fliteSignalRe.exec(body)) !== null) {
+        signals.push({ name: sigm[2], kind: sigm[1], line: lineOfIndex(text, unit.index + sigm.index) });
+      }
+
+      fliteExposeRe.lastIndex = 0;
+      let em;
+      while ((em = fliteExposeRe.exec(body)) !== null) {
+        const absLine = lineOfIndex(text, unit.index + em.index);
+        let args = [];
+        if (em[3]) {
+          const braceIdx = em.index + em[0].lastIndexOf("{");
+          const cfgBlock = extractBalancedBlock(body, braceIdx);
+          const argsMatch = cfgBlock.match(/\bargs\s*=\s*\{([^}]*)\}/);
+          if (argsMatch) {
+            const argStrRe = /["']([^"']+)["']/g;
+            let am;
+            while ((am = argStrRe.exec(argsMatch[1])) !== null) args.push(am[1]);
+          }
+        }
+        if (em[1]) {
+          methods.push({ name: em[1], args, line: absLine });
+        } else if (em[2]) {
+          const listRe = /["']([^"']+)["']/g;
+          let lm;
+          while ((lm = listRe.exec(em[2])) !== null) {
+            methods.push({ name: lm[1], args, line: absLine });
+          }
+        }
+      }
+
+      fliteUnits.set(`${unit.role}:${unit.name}`, {
+        name: unit.name,
+        role: unit.role,
+        rel: file.rel,
+        full: file.full,
+        line: unit.line,
+        states,
+        signals,
+        methods,
+      });
+    }
   }
 
-  return { cssClasses, stores, tags, entitiesByKind };
+  return { cssClasses, stores, tags, fliteUnits, entitiesByKind };
 }
 
 function unionType(values) {
@@ -162,6 +241,20 @@ export function generateCraftTypes(root, arch) {
   lines.push(`export type CssClass = ${unionType(cssNames)}`);
   lines.push(`export type StoreName = ${unionType(storeNames)}`);
   lines.push(`export type TagName = ${unionType(tagNames)}`);
+
+  const fliteServer = [];
+  const fliteClient = [];
+  const fliteShared = [];
+  for (const unit of idx.fliteUnits.values()) {
+    if (unit.role === "server") fliteServer.push(unit.name);
+    else if (unit.role === "client") fliteClient.push(unit.name);
+    else if (unit.role === "shared") fliteShared.push(unit.name);
+  }
+  if (fliteServer.length || fliteClient.length || fliteShared.length) {
+    lines.push(`export type FliteServerName = ${unionType(fliteServer.sort())}`);
+    lines.push(`export type FliteClientName = ${unionType(fliteClient.sort())}`);
+    lines.push(`export type FliteSharedName = ${unionType(fliteShared.sort())}`);
+  }
 
   const allEntityNames = [];
   for (const [kind, map] of idx.entitiesByKind.entries()) {

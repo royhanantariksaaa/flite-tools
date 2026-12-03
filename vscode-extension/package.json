@@ -2,7 +2,7 @@
   "name": "rbxcraft-vscode",
   "displayName": "RbxCraft — Roblox Architecture & Generators",
   "description": "Laravel Artisan-style architecture scaffolder, dynamic 'Make' generators, and Argon/Rojo project.json router for Roblox",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "royhanantariksaaa",
   "license": "MIT",
   "icon": "media/icon.png",

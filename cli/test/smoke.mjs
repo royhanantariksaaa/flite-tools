@@ -150,7 +150,29 @@ try {
   const combatSrc = fs.readFileSync(path.join(kitRoot, "src/Services/CombatService.server.luau"), "utf8");
   assert.ok(combatSrc.includes("-- CUSTOM HEADER Combat"));
 
-  console.log("ALL SMOKE TESTS PASSED (v0.3.0: VCS, Feature-Sliced, Custom, Classic, Collisions, Starter Kit, Custom Templates)");
+  // 10. Flite preset + Flite unit indexer (server/client/shared, states, exposed methods, CraftTypes)
+  const fliteRoot = path.join(tmp, "flite");
+  const fliteArch = initProject(fliteRoot, "flite");
+  makeKind(fliteRoot, fliteArch, "feature", "Coins");
+  assert.ok(fs.existsSync(path.join(fliteRoot, "src/Features/Coins/CoinsServer.luau")));
+  assert.ok(fs.existsSync(path.join(fliteRoot, "src/Features/Coins/CoinsClient.luau")));
+  assert.ok(fs.existsSync(path.join(fliteRoot, "src/Features/Coins/CoinsShared.luau")));
+  syncProjectJson(fliteRoot, fliteArch);
+  const fliteSync = generateCraftTypes(fliteRoot, fliteArch);
+  const fliteTypes = fs.readFileSync(path.join(fliteRoot, "src/Libraries/CraftTypes.luau"), "utf8");
+  assert.ok(fliteTypes.includes('export type FliteServerName = "Coins"'));
+  assert.ok(fliteTypes.includes('export type FliteClientName = "Coins"'));
+  assert.ok(fliteTypes.includes('export type FliteSharedName = "Coins"'));
+  const coinsServer = fliteSync.idx.fliteUnits.get("server:Coins");
+  const coinsClient = fliteSync.idx.fliteUnits.get("client:Coins");
+  const coinsShared = fliteSync.idx.fliteUnits.get("shared:Coins");
+  assert.ok(coinsServer && coinsClient && coinsShared, "All 3 Flite roles for Coins should be indexed without collision");
+  assert.equal(coinsServer.states[0]?.name, "value");
+  assert.equal(coinsServer.methods[0]?.name, "update");
+  assert.deepEqual(coinsServer.methods[0]?.args, ["number"]);
+  assert.equal(coinsShared.methods[0]?.name, "compute");
+
+  console.log("ALL SMOKE TESTS PASSED (v0.4.0: VCS, Feature-Sliced, Flite, Custom, Classic, Collisions, Starter Kit, Custom Templates)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
