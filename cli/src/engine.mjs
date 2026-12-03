@@ -312,11 +312,87 @@ export function compileProjectJson(root, arch) {
   return { name: arch.projectName || path.basename(root), tree };
 }
 
+function classNameForLuauFile(relPath) {
+  if (relPath.endsWith(".server.luau") || relPath.endsWith(".server.lua")) return "Script";
+  if (relPath.endsWith(".client.luau") || relPath.endsWith(".client.lua")) return "LocalScript";
+  return "ModuleScript";
+}
+
+function stripLuauSuffix(filename) {
+  return filename
+    .replace(/\.(server|client)\.luau$/i, "")
+    .replace(/\.(server|client)\.lua$/i, "")
+    .replace(/\.luau$/i, "")
+    .replace(/\.lua$/i, "");
+}
+
+function buildSourcemapFromFs(root, relPath, overrideName) {
+  const full = path.join(root, relPath);
+  if (!fs.existsSync(full)) return null;
+  const stat = fs.statSync(full);
+
+  if (stat.isFile()) {
+    return {
+      name: overrideName || stripLuauSuffix(path.basename(relPath)),
+      className: classNameForLuauFile(relPath),
+      filePaths: [toPosix(relPath)],
+    };
+  }
+
+  const children = [];
+  for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    const childRel = toPosix(path.join(relPath, entry.name));
+    if (entry.isDirectory()) {
+      const sub = buildSourcemapFromFs(root, childRel);
+      if (sub) children.push(sub);
+    } else if (entry.name.endsWith(".luau") || entry.name.endsWith(".lua")) {
+      const sub = buildSourcemapFromFs(root, childRel);
+      if (sub) children.push(sub);
+    }
+  }
+  return {
+    name: overrideName || path.basename(relPath),
+    className: "Folder",
+    children,
+  };
+}
+
+function projectNodeToSourcemap(root, name, node) {
+  if (node.$path) {
+    const built = buildSourcemapFromFs(root, node.$path, name);
+    if (built) {
+      if (node.$className) built.className = node.$className;
+      return built;
+    }
+  }
+  const children = [];
+  for (const [k, v] of Object.entries(node)) {
+    if (k.startsWith("$") || !v || typeof v !== "object") continue;
+    const child = projectNodeToSourcemap(root, k, v);
+    if (child) children.push(child);
+  }
+  return {
+    name,
+    className: node.$className || "Folder",
+    ...(children.length ? { children } : {}),
+  };
+}
+
+export function compileSourcemapJson(root, proj) {
+  return projectNodeToSourcemap(root, "game", proj.tree);
+}
+
 export function syncProjectJson(root, arch) {
   const proj = compileProjectJson(root, arch);
   const target = path.join(root, "default.project.json");
   fs.writeFileSync(target, JSON.stringify(proj, null, 2) + "\n", "utf8");
-  return { target, proj };
+
+  const sourcemap = compileSourcemapJson(root, proj);
+  const sourcemapTarget = path.join(root, "sourcemap.json");
+  fs.writeFileSync(sourcemapTarget, JSON.stringify(sourcemap, null, 2) + "\n", "utf8");
+
+  return { target, proj, sourcemapTarget, sourcemap };
 }
 
 export function initProject(root, presetKey, projectName) {

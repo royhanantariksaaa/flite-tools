@@ -27,6 +27,14 @@ try {
   assert.equal(fsProj.tree.ReplicatedStorage.Features.Obby.$path, "src/Features/Obby/Obby.luau");
   assert.equal(fsProj.tree.ServerScriptService.Features.Obby.$path, "src/Features/Obby/Obby.server.luau");
   assert.equal(fsProj.tree.StarterPlayer.StarterPlayerScripts.Features.Obby.$path, "src/Features/Obby/Obby.client.luau");
+  // Verify sourcemap.json was automatically generated for Luau LSP
+  const fsSourcemap = JSON.parse(fs.readFileSync(path.join(fsRoot, "sourcemap.json"), "utf8"));
+  assert.equal(fsSourcemap.className, "DataModel");
+  const rsNode = fsSourcemap.children.find((c) => c.name === "ReplicatedStorage");
+  const featuresNode = rsNode.children.find((c) => c.name === "Features");
+  const obbyNode = featuresNode.children.find((c) => c.name === "Obby");
+  assert.equal(obbyNode.className, "ModuleScript");
+  assert.deepEqual(obbyNode.filePaths, ["src/Features/Obby/Obby.luau"]);
 
   // 3. Custom + addKindRule
   const custRoot = path.join(tmp, "custom");

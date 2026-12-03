@@ -122,6 +122,25 @@ function createIntelliSenseProviders(getIndex) {
           });
         }
 
+        // F. Direct ModuleScript auto-require when typing an identifier after `= ` (e.g. `local Store = St|`)
+        if (/=\s*[A-Za-z_][A-Za-z0-9_]*$/.test(linePrefix)) {
+          const items = [];
+          for (const [kind, map] of idx.entitiesByKind.entries()) {
+            for (const [name, info] of map.entries()) {
+              if (!info.target.startsWith("ReplicatedStorage.")) continue;
+              const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Module);
+              item.detail = `RbxCraft require(${info.target})`;
+              item.documentation = new vscode.MarkdownString(
+                `Auto-require **${name}** (\`${kind}\`)\n\n\`\`\`luau\nrequire(${info.target})\n\`\`\``
+              );
+              item.insertText = `require(${info.target})`;
+              item.sortText = `0_${name}`;
+              items.push(item);
+            }
+          }
+          if (items.length) return items;
+        }
+
         return undefined;
       },
     },
