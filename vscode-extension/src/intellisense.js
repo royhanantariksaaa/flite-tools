@@ -379,7 +379,49 @@ function createIntelliSenseProviders(getIndexForUri) {
     },
   });
 
-  return [completionProvider, hoverProvider, definitionProvider];
+  // 4. SignatureHelpProvider: live parameter hints when typing `serverUnit:update(` or `serverUnit.update(`
+  const signatureProvider = vscode.languages.registerSignatureHelpProvider(
+    selector,
+    {
+      async provideSignatureHelp(document, position) {
+        const linePrefix = document.lineAt(position).text.slice(0, position.character);
+        const idx = await getIndexForUri(document.uri);
+        if (!idx?.fliteUnits || idx.fliteUnits.size === 0) return undefined;
+
+        const callMatch = linePrefix.match(/\b([A-Za-z_][A-Za-z0-9_]*)\s*([:.])\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)$/);
+        if (!callMatch) return undefined;
+
+        const docText = document.getText();
+        const resolved = resolveFliteVar(docText, callMatch[1]);
+        const unit = resolved ? idx.fliteUnits.get(resolved.key) : null;
+        if (!unit) return undefined;
+
+        const meth = unit.methods.find((m) => m.name === callMatch[3]);
+        if (!meth) return undefined;
+
+        const activeArg = (callMatch[4].match(/,/g) || []).length;
+        const ret = isServerContext(document, docText) ? "" : " -> Promise";
+        const paramLabels = meth.args.map((t, i) => `arg${i + 1}: ${t}`);
+        const sigLabel = `${unit.name}${callMatch[2]}${meth.name}(${paramLabels.join(", ")})${ret}`;
+
+        const sig = new vscode.SignatureInformation(
+          sigLabel,
+          new vscode.MarkdownString(`Exposed Flite method in \`${unit.rel}:${meth.line + 1}\``)
+        );
+        sig.parameters = paramLabels.map((lbl) => new vscode.ParameterInformation(lbl));
+
+        const help = new vscode.SignatureHelp();
+        help.signatures = [sig];
+        help.activeSignature = 0;
+        help.activeParameter = Math.min(activeArg, Math.max(0, paramLabels.length - 1));
+        return help;
+      },
+    },
+    "(",
+    ","
+  );
+
+  return [completionProvider, hoverProvider, definitionProvider, signatureProvider];
 }
 
 module.exports = { createIntelliSenseProviders };

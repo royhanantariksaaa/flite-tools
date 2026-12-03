@@ -745,7 +745,7 @@ function activate(context) {
   );
 
   const intelliSenseDisposables = createIntelliSenseProviders(getLiveIndexForUri);
-  const diagnosticDisposables = registerDiagnostics();
+  const diagnosticDisposables = registerDiagnostics(getLiveIndexForUri);
 
   // Per-root FileSystemWatchers & event hooks
   const archWatcher = vscode.workspace.createFileSystemWatcher("**/architecture.json");

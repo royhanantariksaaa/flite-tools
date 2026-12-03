@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import Module from "node:module";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -197,7 +198,63 @@ try {
   const classicDeps = installFliteDependencies(classicRoot, classicArch, { dryRun: true });
   assert.ok(classicDeps.planned[0].cmd.endsWith("src/Shared/Libraries/Echo"));
 
-  console.log("ALL SMOKE TESTS PASSED (v0.4.0: All 5 Flite-powered architectures — Feature-Sliced, VCS, ECS, Classic, Custom)");
+  // 12. Flite type-checking diagnostics (arg type mismatch, arg count, unknown method/unit/state)
+  const origLoad = Module._load;
+  Module._load = function (req, parent, isMain) {
+    if (req === "vscode") {
+      return {
+        Range: class {
+          constructor(a, b, c, d) {
+            this.start = { line: a, character: b };
+            this.end = { line: c, character: d };
+          }
+        },
+        Diagnostic: class {
+          constructor(r, m, s) {
+            this.range = r;
+            this.message = m;
+            this.severity = s;
+          }
+        },
+        DiagnosticSeverity: { Error: 0, Warning: 1 },
+      };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    const req = Module.createRequire(import.meta.url);
+    const { analyzeDocument } = req("../../vscode-extension/src/diagnostics.js");
+    const sample = [
+      'return Flite.client("Coins", function(self)',
+      '  local serverUnit = self:useServer("Coins")',
+      '  local badUnit = self:useServer("Missing")',
+      '  local badState = self:useState("Coins", "typo")',
+      "  local ok = serverUnit.update(42)",
+      '  local badType = serverUnit.update("string")',
+      '  local strVar = "hello"',
+      "  local badVar = serverUnit:update(strVar)",
+      "  local badArity = serverUnit:update()",
+      "  local badMeth = serverUnit:nope(1)",
+      "end)",
+    ].join("\n");
+    const diags = analyzeDocument(
+      { uri: { fsPath: path.join(fliteRoot, "src/Features/Coins/CoinsClient.luau") }, getText: () => sample },
+      fliteSync.idx
+    );
+    const codes = diags.map((d) => d.code).sort();
+    assert.deepEqual(codes, [
+      "flite/arg-count",
+      "flite/arg-type",
+      "flite/arg-type",
+      "flite/unknown-method",
+      "flite/unknown-state",
+      "flite/unknown-unit",
+    ]);
+  } finally {
+    Module._load = origLoad;
+  }
+
+  console.log("ALL SMOKE TESTS PASSED (v0.4.0: All 5 Flite-powered architectures + Flite type diagnostics)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
