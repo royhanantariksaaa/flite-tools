@@ -48,7 +48,7 @@ function getWordInClassString(str, offsetInStr) {
   return str.slice(s, e);
 }
 
-function createIntelliSenseProviders(getIndex) {
+function createIntelliSenseProviders(getIndexForUri) {
   const selector = [{ language: "luau" }, { pattern: "**/*.luau" }];
 
   // 1. CompletionItemProvider
@@ -57,7 +57,7 @@ function createIntelliSenseProviders(getIndex) {
     {
       async provideCompletionItems(document, position) {
         const linePrefix = document.lineAt(position).text.slice(0, position.character);
-        const idx = await getIndex();
+        const idx = await getIndexForUri(document.uri);
         if (!idx) return undefined;
 
         // A. UI.css class = "..." (supports multiple space-separated classes)
@@ -158,7 +158,7 @@ function createIntelliSenseProviders(getIndex) {
       const tok = getStringTokenAt(lineText, position.character);
       if (!tok) return undefined;
 
-      const idx = await getIndex();
+      const idx = await getIndexForUri(document.uri);
       if (!idx) return undefined;
 
       // Hover on UI.css class
@@ -197,7 +197,7 @@ function createIntelliSenseProviders(getIndex) {
       const tok = getStringTokenAt(lineText, position.character);
       if (!tok) return undefined;
 
-      const idx = await getIndex();
+      const idx = await getIndexForUri(document.uri);
       if (!idx) return undefined;
 
       // Go-to-Definition for UI.css class -> Theme.luau
