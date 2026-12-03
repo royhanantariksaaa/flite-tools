@@ -343,27 +343,25 @@ function activate(context) {
       targetDir = path.join(picked[0].fsPath, projectName);
     }
 
-    const picks = Object.entries(engine.PRESETS)
-      .sort(([a], [b]) => (a === "flite" ? -1 : b === "flite" ? 1 : 0))
-      .map(([key, p]) => ({
-        label: p.name,
-        description: key,
-        detail: p.description,
-        key,
-      }));
+    const picks = Object.entries(engine.PRESETS).map(([key, p]) => ({
+      label: p.name,
+      description: key,
+      detail: p.description,
+      key,
+    }));
 
     const selected = await vscode.window.showQuickPick(picks, {
-      placeHolder: "Choose a Roblox architecture for your new project",
+      title: `Flite ${extVersion} — Architecture`,
+      placeHolder: "Choose a folder architecture for your Flite project",
     });
     if (!selected) return;
 
-    const isFlite = selected.key === "flite";
     const libItems = [
       {
         label: "Flite Runtime",
         description: "Echo + Weave + Flite (submodules) + Tween.luau",
-        detail: "Adds the full Flite + Weave + Echo stack and bundles Tween.luau (requires git & network).",
-        picked: isFlite,
+        detail: "Recommended — adds Flite, Weave, Echo and Tween.luau (requires git & network).",
+        picked: true,
         kind: "flite",
       },
       {
@@ -373,32 +371,18 @@ function activate(context) {
         picked: false,
         kind: "weavekit",
       },
-      ...engine.STARTER_LIBRARIES.map((l) => ({
-        label: l.id,
-        description: l.file,
-        detail: l.desc,
-        picked: !isFlite,
-        kind: "starter",
-      })),
     ];
     const libPicks = await vscode.window.showQuickPick(libItems, {
+      title: `Flite ${extVersion} — Libraries`,
       canPickMany: true,
-      placeHolder: "Select libraries to install (uncheck all for a blank project)",
+      placeHolder: "Select Flite libraries to install (uncheck all to add manually later)",
     });
     if (!libPicks) return;
 
     const wantsFlite = libPicks.some((p) => p.kind === "flite");
     const wantsWeaveKit = libPicks.some((p) => p.kind === "weavekit");
-    const starterPicks = libPicks.filter((p) => p.kind === "starter");
 
     const arch = engine.initProject(targetDir, selected.key, projectName);
-    if (starterPicks.length > 0) {
-      engine.installStarterLibraries(
-        targetDir,
-        arch,
-        starterPicks.map((p) => p.label)
-      );
-    }
     let depNote = "";
     if (wantsFlite || wantsWeaveKit) {
       await vscode.window.withProgress(
@@ -416,7 +400,7 @@ function activate(context) {
     } else {
       refreshAll(targetDir);
       vscode.window.showInformationMessage(
-        `Flite: Initialized "${projectName}" with "${selected.key}" (${Object.keys(arch.kinds).length} kinds, ${starterPicks.length} starter libs).${depNote}`
+        `Flite: Initialized "${projectName}" (${selected.key}, ${Object.keys(arch.kinds).length} kinds).${depNote}`
       );
     }
   });
@@ -432,14 +416,12 @@ function activate(context) {
       return;
     }
 
-    const picks = Object.entries(engine.PRESETS)
-      .sort(([a], [b]) => (a === "flite" ? -1 : b === "flite" ? 1 : 0))
-      .map(([key, p]) => ({
-        label: p.name,
-        description: key === current.architecture ? `${key} (current)` : key,
-        detail: p.description,
-        key,
-      }));
+    const picks = Object.entries(engine.PRESETS).map(([key, p]) => ({
+      label: p.name,
+      description: key === current.architecture ? `${key} (current)` : key,
+      detail: p.description,
+      key,
+    }));
 
     const selected = await vscode.window.showQuickPick(picks, {
       placeHolder: `Switch architecture from "${current.architecture}" to...`,

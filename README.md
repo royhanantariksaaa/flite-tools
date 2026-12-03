@@ -28,13 +28,14 @@ Link globally with `npm link` inside this repo to use `flite` anywhere on your m
 2. Open any Roblox project folder and look at the **Flite** panel in the Explorer sidebar (or press `Ctrl+Shift+P` → `Flite: Initialize Project` / `Flite: Make...` / `Ctrl+Alt+M`).
 3. Enjoy instant autocomplete, Hover docs, and `Ctrl+Click` Go-to-Definition for `Flite.use(...)`, `self:use(...)`, `self:useState(...)`, `self:useShared(...)`, `CollectionService` tags, and direct `require(...)`.
 
-## Built-In Architectures
+## Built-In Architectures (All Flite + Weave Powered)
+
+Every architecture preset runs on **Flite** (`Flite.server`, `Flite.client`, `Flite.shared`), **Weave** UI, and automatic `ServerBoot`/`ClientBoot` scripts — you simply pick the folder layout you prefer:
 
 | Preset | Make Kinds | How Files Route |
 | :--- | :--- | :--- |
-| `flite` | `feature`, `server`, `client`, `shared`, `ui` (5) | Architecture-agnostic colocated `Flite.server`, `Flite.client`, and `Flite.shared` modules |
-| `feature-sliced` | `feature`, `ui` (2) | Colocated `src/Features/<Name>/` split automatically across `ReplicatedStorage`, `ServerScriptService`, and `StarterPlayerScripts` |
-| `vcs` | `service`, `controller`, `view`, `model` (4) | `Services` → Server, `Controllers` → Client, `Views` & `Models` → ReplicatedStorage |
-| `ecs` | `component`, `system`, `client-system` (3) | `Components` → Shared, `Systems` routed by `.server` / `.client` |
-| `classic` | `shared`, `server`, `client` (3) | Standard 3-folder Rojo/Argon tree |
-| `custom` | User-defined (`N`) | Add unlimited custom classes via `flite add-kind` or VS Code |
+| `feature-sliced` | `feature`, `server`, `client`, `shared`, `ui` (5) | Colocated `src/Features/<Name>/` split automatically across `ServerScriptService`, `StarterPlayerScripts`, and `ReplicatedStorage` |
+| `vcs` | `service`, `controller`, `view`, `model` (4) | Flite Services → Server, Controllers → Client, Weave Views & Shared Models → ReplicatedStorage |
+| `ecs` | `component`, `system`, `client-system` (3) | Components → Shared, Flite Heartbeat Systems routed to Server / Client |
+| `classic` | `shared`, `server`, `client` (3) | Standard 3-folder Rojo/Argon tree powered by Flite |
+| `custom` | User-defined (`N`) | Start clean with Flite and add unlimited custom classes via `flite add-kind` or VS Code |

@@ -54,22 +54,22 @@ function requireArch(root) {
 
 async function cmdInit(pos, flags) {
   const root = getRoot(flags);
-  const keys = Object.keys(PRESETS).sort((a, b) => (a === "flite" ? -1 : b === "flite" ? 1 : 0));
+  const keys = Object.keys(PRESETS);
   let chosen = pos[0];
 
   if (!chosen) {
     const rl = readline.createInterface({ input, output });
-    console.log("\nInitialize a new Roblox project — choose an architecture:\n");
+    console.log("\nInitialize a new Flite project — choose an architecture:\n");
     keys.forEach((k, i) => console.log(`  [${i + 1}] ${k.padEnd(15)} — ${PRESETS[k].description}`));
     const ans = (await rl.question(`\nSelect (1-${keys.length}) [1]: `)).trim();
     rl.close();
-    chosen = keys[(ans ? Number(ans) - 1 : 0)] || "flite";
+    chosen = keys[(ans ? Number(ans) - 1 : 0)] || "feature-sliced";
   }
 
   const arch = initProject(root, chosen, flags.name);
-  console.log(`Initialized new "${chosen}" project in ${root}`);
+  console.log(`Initialized new Flite project (${chosen}) in ${root}`);
   console.log(`Available "make" kinds (${Object.keys(arch.kinds).length}): ${Object.keys(arch.kinds).join(", ")}`);
-  if (chosen === "flite" && !flags["no-deps"]) {
+  if (!flags["no-deps"]) {
     console.log("\nAdding Flite runtime dependencies (use --no-deps to skip)...");
     cmdDeps({ ...flags, dir: root });
   }
@@ -78,7 +78,7 @@ async function cmdInit(pos, flags) {
 async function cmdSwitch(pos, flags) {
   const root = getRoot(flags);
   const current = requireArch(root);
-  const keys = Object.keys(PRESETS).sort((a, b) => (a === "flite" ? -1 : b === "flite" ? 1 : 0));
+  const keys = Object.keys(PRESETS);
   let chosen = pos[0];
   let clean = !!flags.clean;
   let backup = !!flags.backup;

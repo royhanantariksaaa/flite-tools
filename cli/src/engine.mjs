@@ -20,52 +20,75 @@ export const STARTER_LIBRARIES = [
 ];
 
 export const TEMPLATES = {
-  sharedModule: `--!strict
-local {{Name}} = {}
-
-return {{Name}}
-`,
-  featureContract: `--!strict
-local {{Name}} = {}
-
-return {{Name}}
-`,
-  serverScript: `--!strict
+  fliteServer: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Flite = require(ReplicatedStorage.Libraries.Flite)
 
-print("[{{Name}}] Server initialized")
+return Flite.server("{{Name}}", function(self: Flite.Server)
+\tlocal value = self:useMapState("value", 0)
+
+\tself:onPlayerAdded(function(player)
+\t\tvalue:set(player, 0)
+\tend)
+
+\tself:expose("update", {
+\t\targs = { "number" },
+\t\tallow = Flite.perm.allowAll(),
+\t}, function(_self, player, amount)
+\t\tvalue:set(player, amount)
+\t\treturn value:get(player)
+\tend)
+end)
 `,
-  clientScript: `--!strict
-local Players = game:GetService("Players")
+  fliteClient: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Flite = require(ReplicatedStorage.Libraries.Flite)
 
-local player = Players.LocalPlayer
-print("[{{Name}}] Client initialized for", player.Name)
+return Flite.client("{{Name}}", function(self: Flite.Client)
+\tlocal serverUnit = self:use("{{Name}}")
+\tlocal value = self:useState("{{Name}}", "value")
+
+\tself:onStart(function()
+\t\tself:Observe(value, function(nextValue)
+\t\t\tprint("[{{Name}}]", nextValue)
+\t\tend)
+\t\tlocal _ = serverUnit
+\tend)
+end)
+`,
+  fliteShared: `--!strict
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Flite = require(ReplicatedStorage.Libraries.Flite)
+
+return Flite.shared("{{Name}}", function(self: Flite.Shared)
+\tself:expose("compute", function(_self, input: number)
+\t\treturn input
+\tend)
+end)
 `,
   service: `--!strict
-local {{Name}}Service = {}
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Flite = require(ReplicatedStorage.Libraries.Flite)
 
-function {{Name}}Service.init()
-\t-- Wire dependencies here
-end
+return Flite.server("{{Name}}Service", function(self: Flite.Server)
+\tself:onInit(function()
+\t\t-- Wire dependencies here via self:use("...")
+\tend)
 
-function {{Name}}Service.start()
-\tprint("[{{Name}}Service] Started")
-end
-
-{{Name}}Service.init()
-{{Name}}Service.start()
+\tself:onStart(function()
+\t\tprint("[{{Name}}Service] Started")
+\tend)
+end)
 `,
   controller: `--!strict
-local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Flite = require(ReplicatedStorage.Libraries.Flite)
 
-local {{Name}}Controller = {}
-
-function {{Name}}Controller.start()
-\tprint("[{{Name}}Controller] Started for", Players.LocalPlayer.Name)
-end
-
-{{Name}}Controller.start()
+return Flite.client("{{Name}}Controller", function(self: Flite.Client)
+\tself:onStart(function()
+\t\tprint("[{{Name}}Controller] Started")
+\tend)
+end)
 `,
   uiView: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -123,66 +146,40 @@ return function(initial: number?): {{Name}}
 \treturn { value = initial or 0 }
 end
 `,
-  ecsSystem: `--!strict
-local RunService = game:GetService("RunService")
-
-RunService.Heartbeat:Connect(function(_dt: number)
-\t-- Process entities with matching components
-end)
-`,
-  fliteServer: `--!strict
+  ecsServerSystem: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
 
-return Flite.server("{{Name}}", function(self: Flite.Server)
-\tlocal value = self:useMapState("value", 0)
-
-\tself:onPlayerAdded(function(player)
-\t\tvalue:set(player, 0)
-\tend)
-
-\tself:expose("update", {
-\t\targs = { "number" },
-\t\tallow = Flite.perm.allowAll(),
-\t}, function(_self, player, amount)
-\t\tvalue:set(player, amount)
-\t\treturn value:get(player)
+return Flite.server("{{Name}}System", function(self: Flite.Server)
+\tself:onHeartbeat(function(_dt: number)
+\t\t-- Process server entities with matching components
 \tend)
 end)
 `,
-  fliteClient: `--!strict
+  ecsClientSystem: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
 
-return Flite.client("{{Name}}", function(self: Flite.Client)
-\tlocal serverUnit = self:use("{{Name}}")
-\tlocal value = self:useState("{{Name}}", "value")
-
-\tself:onStart(function()
-\t\tself:Observe(value, function(nextValue)
-\t\t\tprint("[{{Name}}]", nextValue)
-\t\tend)
-\t\tlocal _ = serverUnit
+return Flite.client("{{Name}}System", function(self: Flite.Client)
+\tself:onHeartbeat(function(_dt: number)
+\t\t-- Process client entities with matching components
 \tend)
 end)
 `,
-  fliteShared: `--!strict
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Flite = require(ReplicatedStorage.Libraries.Flite)
+  sharedModule: `--!strict
+local {{Name}} = {}
 
-return Flite.shared("{{Name}}", function(self: Flite.Shared)
-\tself:expose("compute", function(_self, input: number)
-\t\treturn input
-\tend)
-end)
+return {{Name}}
 `,
   fliteServerBoot: `--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
 
-Flite.loadModules(ReplicatedStorage:FindFirstChild("SharedUnits"))
-Flite.loadModules(ServerScriptService:FindFirstChild("Units"))
+for _, folderName in { "Shared", "Models", "Features", "Units" } do
+\tFlite.loadModules(ReplicatedStorage:FindFirstChild(folderName))
+end
+Flite.loadModules(ServerScriptService)
 Flite.start()
 `,
   fliteClientBoot: `--!strict
@@ -190,28 +187,51 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
 
-Flite.loadModules(ReplicatedStorage:FindFirstChild("SharedUnits"))
-Flite.loadModules(Players.LocalPlayer:WaitForChild("PlayerScripts"):FindFirstChild("Units"))
+local playerScripts = Players.LocalPlayer:WaitForChild("PlayerScripts")
+for _, folderName in { "Shared", "Models", "Features", "Units" } do
+\tFlite.loadModules(ReplicatedStorage:FindFirstChild(folderName))
+end
+for _, folderName in { "Features", "Controllers", "Systems", "Units", "Client" } do
+\tFlite.loadModules(playerScripts:FindFirstChild(folderName))
+end
 Flite.start()
 `,
 };
 
+const DEFAULT_BOOT_FILES = [
+  { path: "src/Boot/ServerBoot.server.luau", template: "fliteServerBoot" },
+  { path: "src/Boot/ClientBoot.client.luau", template: "fliteClientBoot" },
+];
+
 export const PRESETS = {
   "feature-sliced": {
     name: "Feature-Sliced",
-    description: "Colocate Shared, Server, and Client per feature folder (2 make kinds)",
+    description: "Colocate Flite.server, Flite.client & Flite.shared per feature folder (5 make kinds)",
     staticRoutes: { "ReplicatedStorage.Libraries": "src/Libraries" },
+    bootstrapFiles: DEFAULT_BOOT_FILES,
     kinds: {
       feature: {
-        label: "Feature (Shared contract + Server + Client in one folder)",
+        label: "Feature (Flite Server + Client + Shared in one folder)",
         files: [
-          { path: "src/Features/{{Name}}/{{Name}}.luau", target: "ReplicatedStorage.Features.{{Name}}", template: "featureContract" },
-          { path: "src/Features/{{Name}}/{{Name}}.server.luau", target: "ServerScriptService.Features.{{Name}}", template: "serverScript" },
-          { path: "src/Features/{{Name}}/{{Name}}.client.luau", target: "StarterPlayer.StarterPlayerScripts.Features.{{Name}}", template: "clientScript" },
+          { path: "src/Features/{{Name}}/{{Name}}Server.luau", target: "ServerScriptService.Features.{{Name}}", template: "fliteServer" },
+          { path: "src/Features/{{Name}}/{{Name}}Client.luau", target: "StarterPlayer.StarterPlayerScripts.Features.{{Name}}", template: "fliteClient" },
+          { path: "src/Features/{{Name}}/{{Name}}Shared.luau", target: "ReplicatedStorage.Features.{{Name}}", template: "fliteShared" },
         ],
       },
+      server: {
+        label: "Server Unit (Flite.server)",
+        files: [{ path: "src/Features/{{Name}}/{{Name}}Server.luau", target: "ServerScriptService.Features.{{Name}}", template: "fliteServer" }],
+      },
+      client: {
+        label: "Client Unit (Flite.client)",
+        files: [{ path: "src/Features/{{Name}}/{{Name}}Client.luau", target: "StarterPlayer.StarterPlayerScripts.Features.{{Name}}", template: "fliteClient" }],
+      },
+      shared: {
+        label: "Shared Unit (Flite.shared)",
+        files: [{ path: "src/Features/{{Name}}/{{Name}}Shared.luau", target: "ReplicatedStorage.Features.{{Name}}", template: "fliteShared" }],
+      },
       ui: {
-        label: "UI Component + Storybook Story",
+        label: "Weave UI View + Storybook Story",
         files: [
           { path: "src/UI/{{Name}}.luau", target: "ReplicatedStorage.UI.{{Name}}", template: "uiView" },
           { path: "src/UI/{{Name}}.story.luau", target: "ReplicatedStorage.UI.{{Name}}_story", template: "uiStory" },
@@ -221,118 +241,87 @@ export const PRESETS = {
   },
   vcs: {
     name: "VCS / MVC (Services, Controllers, Views, Models)",
-    description: "Knit/Laravel-style architecture (4 make kinds)",
+    description: "Flite-powered Services, Controllers, Weave Views & Shared Models (4 make kinds)",
     staticRoutes: { "ReplicatedStorage.Libraries": "src/Libraries" },
+    bootstrapFiles: DEFAULT_BOOT_FILES,
     kinds: {
       service: {
-        label: "Service (Server singleton)",
-        files: [{ path: "src/Services/{{Name}}Service.server.luau", target: "ServerScriptService.Services.{{Name}}Service", template: "service" }],
+        label: "Service (Flite.server unit)",
+        files: [{ path: "src/Services/{{Name}}Service.luau", target: "ServerScriptService.Services.{{Name}}Service", template: "service" }],
       },
       controller: {
-        label: "Controller (Client singleton)",
-        files: [{ path: "src/Controllers/{{Name}}Controller.client.luau", target: "StarterPlayer.StarterPlayerScripts.Controllers.{{Name}}Controller", template: "controller" }],
+        label: "Controller (Flite.client unit)",
+        files: [{ path: "src/Controllers/{{Name}}Controller.luau", target: "StarterPlayer.StarterPlayerScripts.Controllers.{{Name}}Controller", template: "controller" }],
       },
       view: {
-        label: "View (UI component + Storybook story)",
+        label: "View (Weave UI component + Storybook story)",
         files: [
           { path: "src/Views/{{Name}}View.luau", target: "ReplicatedStorage.Views.{{Name}}View", template: "uiView" },
           { path: "src/Views/{{Name}}View.story.luau", target: "ReplicatedStorage.Views.{{Name}}View_story", template: "uiStory" },
         ],
       },
       model: {
-        label: "Model (Shared data/schema module)",
-        files: [{ path: "src/Models/{{Name}}Model.luau", target: "ReplicatedStorage.Models.{{Name}}Model", template: "sharedModule" }],
+        label: "Model (Flite.shared unit)",
+        files: [{ path: "src/Models/{{Name}}Model.luau", target: "ReplicatedStorage.Models.{{Name}}Model", template: "fliteShared" }],
       },
     },
   },
   ecs: {
     name: "ECS (Components, Server Systems, Client Systems)",
-    description: "Entity-Component-System layout (3 make kinds)",
+    description: "Flite-powered Entity-Component-System layout (3 make kinds)",
     staticRoutes: { "ReplicatedStorage.Libraries": "src/Libraries" },
+    bootstrapFiles: DEFAULT_BOOT_FILES,
     kinds: {
       component: {
         label: "Component (Shared data struct)",
         files: [{ path: "src/Components/{{Name}}.luau", target: "ReplicatedStorage.Components.{{Name}}", template: "ecsComponent" }],
       },
       system: {
-        label: "Server System (Heartbeat processor)",
-        files: [{ path: "src/Systems/{{Name}}System.server.luau", target: "ServerScriptService.Systems.{{Name}}System", template: "ecsSystem" }],
+        label: "Server System (Flite.server Heartbeat processor)",
+        files: [{ path: "src/Systems/{{Name}}System.luau", target: "ServerScriptService.Systems.{{Name}}System", template: "ecsServerSystem" }],
       },
       "client-system": {
-        label: "Client System (Local Heartbeat processor)",
-        files: [{ path: "src/Systems/{{Name}}System.client.luau", target: "StarterPlayer.StarterPlayerScripts.Systems.{{Name}}System", template: "ecsSystem" }],
+        label: "Client System (Flite.client Heartbeat processor)",
+        files: [{ path: "src/Systems/{{Name}}ClientSystem.luau", target: "StarterPlayer.StarterPlayerScripts.Systems.{{Name}}ClientSystem", template: "ecsClientSystem" }],
       },
     },
   },
   classic: {
     name: "Classic (Shared, Server, Client)",
-    description: "Standard 3-folder Rojo/Argon layout (3 make kinds)",
+    description: "Standard 3-folder Flite layout (3 make kinds)",
     staticRoutes: {
       ReplicatedStorage: "src/Shared",
       ServerScriptService: "src/Server",
       "StarterPlayer.StarterPlayerScripts": "src/Client",
     },
-    kinds: {
-      shared: {
-        label: "Shared ModuleScript",
-        files: [{ path: "src/Shared/{{Name}}.luau", target: "ReplicatedStorage.{{Name}}", template: "sharedModule" }],
-      },
-      server: {
-        label: "Server Script",
-        files: [{ path: "src/Server/{{Name}}.server.luau", target: "ServerScriptService.{{Name}}", template: "serverScript" }],
-      },
-      client: {
-        label: "Client LocalScript",
-        files: [{ path: "src/Client/{{Name}}.client.luau", target: "StarterPlayer.StarterPlayerScripts.{{Name}}", template: "clientScript" }],
-      },
-    },
-  },
-  flite: {
-    name: "Flite (Architecture-Agnostic)",
-    description: "Colocated Flite.server + Flite.client + Flite.shared feature modules",
-    staticRoutes: { "ReplicatedStorage.Libraries": "src/Libraries" },
     bootstrapFiles: [
-      { path: "src/Boot/ServerBoot.server.luau", template: "fliteServerBoot" },
-      { path: "src/Boot/ClientBoot.client.luau", template: "fliteClientBoot" },
+      { path: "src/Server/Boot.server.luau", template: "fliteServerBoot" },
+      { path: "src/Client/Boot.client.luau", template: "fliteClientBoot" },
     ],
     kinds: {
-      feature: {
-        label: "Flite Feature (Server + Client + Shared units in one folder)",
-        files: [
-          { path: "src/Features/{{Name}}/{{Name}}Server.luau", target: "ServerScriptService.Units.{{Name}}", template: "fliteServer" },
-          { path: "src/Features/{{Name}}/{{Name}}Client.luau", target: "StarterPlayer.StarterPlayerScripts.Units.{{Name}}", template: "fliteClient" },
-          { path: "src/Features/{{Name}}/{{Name}}Shared.luau", target: "ReplicatedStorage.SharedUnits.{{Name}}", template: "fliteShared" },
-        ],
+      shared: {
+        label: "Shared Unit (Flite.shared)",
+        files: [{ path: "src/Shared/Units/{{Name}}.luau", target: "ReplicatedStorage.Units.{{Name}}", template: "fliteShared" }],
       },
       server: {
-        label: "Flite Server Unit (Flite.server)",
-        files: [{ path: "src/Features/{{Name}}/{{Name}}Server.luau", target: "ServerScriptService.Units.{{Name}}", template: "fliteServer" }],
+        label: "Server Unit (Flite.server)",
+        files: [{ path: "src/Server/Units/{{Name}}.luau", target: "ServerScriptService.Units.{{Name}}", template: "fliteServer" }],
       },
       client: {
-        label: "Flite Client Unit (Flite.client)",
-        files: [{ path: "src/Features/{{Name}}/{{Name}}Client.luau", target: "StarterPlayer.StarterPlayerScripts.Units.{{Name}}", template: "fliteClient" }],
-      },
-      shared: {
-        label: "Flite Shared Unit (Flite.shared)",
-        files: [{ path: "src/Features/{{Name}}/{{Name}}Shared.luau", target: "ReplicatedStorage.SharedUnits.{{Name}}", template: "fliteShared" }],
-      },
-      ui: {
-        label: "UI View + Storybook preview",
-        files: [
-          { path: "src/UI/{{Name}}.luau", target: "ReplicatedStorage.UI.{{Name}}", template: "uiView" },
-          { path: "src/UI/{{Name}}.story.luau", target: "ReplicatedStorage.UI.{{Name}}.story", template: "uiStory" },
-        ],
+        label: "Client Unit (Flite.client)",
+        files: [{ path: "src/Client/Units/{{Name}}.luau", target: "StarterPlayer.StarterPlayerScripts.Units.{{Name}}", template: "fliteClient" }],
       },
     },
   },
   custom: {
     name: "Custom Architecture",
-    description: "Start clean and define your own classes via 'add-kind'",
+    description: "Start clean with Flite and define your own classes via 'Add Kind'",
     staticRoutes: { "ReplicatedStorage.Libraries": "src/Libraries" },
+    bootstrapFiles: DEFAULT_BOOT_FILES,
     kinds: {
-      module: {
-        label: "Shared Module (starter kind — add more with add-kind)",
-        files: [{ path: "src/Modules/{{Name}}.luau", target: "ReplicatedStorage.Modules.{{Name}}", template: "sharedModule" }],
+      unit: {
+        label: "Shared Unit (starter Flite kind — add more with Add Kind)",
+        files: [{ path: "src/Units/{{Name}}.luau", target: "ReplicatedStorage.Units.{{Name}}", template: "fliteShared" }],
       },
     },
   },
@@ -734,7 +723,10 @@ export function getLibrariesDir(root, arch) {
 }
 
 export function installFliteDependencies(root, arch, { dryRun = false, includeOptional = false } = {}) {
-  const libRoute = arch?.staticRoutes?.["ReplicatedStorage.Libraries"] || "src/Libraries";
+  const rsRoute = arch?.staticRoutes?.ReplicatedStorage;
+  const libRoute =
+    arch?.staticRoutes?.["ReplicatedStorage.Libraries"] ||
+    (rsRoute ? `${rsRoute.replace(/\/+$/, "")}/Libraries` : "src/Libraries");
   const planned = [];
   const skipped = [];
   for (const dep of FLITE_DEPENDENCIES) {

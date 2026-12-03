@@ -19,25 +19,31 @@ import { generateFliteTypes } from "../src/indexer.mjs";
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "flite-smoke-"));
 
 try {
-  // 1. VCS (4 kinds)
+  // 1. VCS (4 Flite-powered kinds)
   const vcsRoot = path.join(tmp, "vcs");
   const vcsArch = initProject(vcsRoot, "vcs");
   assert.equal(Object.keys(vcsArch.kinds).length, 4);
+  assert.ok(fs.existsSync(path.join(vcsRoot, "src/Boot/ServerBoot.server.luau")));
+  assert.ok(fs.existsSync(path.join(vcsRoot, "src/Boot/ClientBoot.client.luau")));
   makeKind(vcsRoot, vcsArch, "service", "Economy");
+  makeKind(vcsRoot, vcsArch, "controller", "HUD");
   makeKind(vcsRoot, vcsArch, "view", "Shop");
   const vcsProj = compileProjectJson(vcsRoot, vcsArch);
-  assert.equal(vcsProj.tree.ServerScriptService.Services.EconomyService.$path, "src/Services/EconomyService.server.luau");
+  assert.equal(vcsProj.tree.ServerScriptService.Services.EconomyService.$path, "src/Services/EconomyService.luau");
+  assert.equal(vcsProj.tree.StarterPlayer.StarterPlayerScripts.Controllers.HUDController.$path, "src/Controllers/HUDController.luau");
   assert.equal(vcsProj.tree.ReplicatedStorage.Views.ShopView.$path, "src/Views/ShopView.luau");
+  const econSrc = fs.readFileSync(path.join(vcsRoot, "src/Services/EconomyService.luau"), "utf8");
+  assert.ok(econSrc.includes('Flite.server("EconomyService"'), "VCS service must use Flite.server");
 
-  // 2. Feature-Sliced (2 kinds, colocated)
+  // 2. Feature-Sliced (5 Flite-powered kinds, colocated)
   const fsRoot = path.join(tmp, "fs");
   const fsArch = initProject(fsRoot, "feature-sliced");
-  assert.equal(Object.keys(fsArch.kinds).length, 2);
+  assert.equal(Object.keys(fsArch.kinds).length, 5);
   makeKind(fsRoot, fsArch, "feature", "Obby");
   const fsProj = compileProjectJson(fsRoot, fsArch);
-  assert.equal(fsProj.tree.ReplicatedStorage.Features.Obby.$path, "src/Features/Obby/Obby.luau");
-  assert.equal(fsProj.tree.ServerScriptService.Features.Obby.$path, "src/Features/Obby/Obby.server.luau");
-  assert.equal(fsProj.tree.StarterPlayer.StarterPlayerScripts.Features.Obby.$path, "src/Features/Obby/Obby.client.luau");
+  assert.equal(fsProj.tree.ReplicatedStorage.Features.Obby.$path, "src/Features/Obby/ObbyShared.luau");
+  assert.equal(fsProj.tree.ServerScriptService.Features.Obby.$path, "src/Features/Obby/ObbyServer.luau");
+  assert.equal(fsProj.tree.StarterPlayer.StarterPlayerScripts.Features.Obby.$path, "src/Features/Obby/ObbyClient.luau");
   // Verify sourcemap.json was automatically generated for Luau LSP
   const fsSourcemap = JSON.parse(fs.readFileSync(path.join(fsRoot, "sourcemap.json"), "utf8"));
   assert.equal(fsSourcemap.className, "DataModel");
@@ -45,7 +51,7 @@ try {
   const featuresNode = rsNode.children.find((c) => c.name === "Features");
   const obbyNode = featuresNode.children.find((c) => c.name === "Obby");
   assert.equal(obbyNode.className, "ModuleScript");
-  assert.deepEqual(obbyNode.filePaths, ["src/Features/Obby/Obby.luau"]);
+  assert.deepEqual(obbyNode.filePaths, ["src/Features/Obby/ObbyShared.luau"]);
 
   // 3. Custom + addKindRule
   const custRoot = path.join(tmp, "custom");
@@ -58,14 +64,14 @@ try {
   });
   addKindRule(custRoot, custArch, {
     name: "weapon",
-    filePath: "src/Weapons/{{Name}}/Hitbox.server.luau",
+    filePath: "src/Weapons/{{Name}}/Hitbox.luau",
     target: "ServerScriptService.Weapons.{{Name}}",
-    template: "serverScript",
+    template: "fliteServer",
   });
   makeKind(custRoot, custArch, "weapon", "Excalibur");
   const custProj = compileProjectJson(custRoot, custArch);
   assert.equal(custProj.tree.ReplicatedStorage.Weapons.Excalibur.$path, "src/Weapons/Excalibur/Config.luau");
-  assert.equal(custProj.tree.ServerScriptService.Weapons.Excalibur.$path, "src/Weapons/Excalibur/Hitbox.server.luau");
+  assert.equal(custProj.tree.ServerScriptService.Weapons.Excalibur.$path, "src/Weapons/Excalibur/Hitbox.luau");
 
   // 4. Switch Architecture (custom -> vcs while keeping custom 'weapon' kind)
   const switched = switchArchitecture(custRoot, "vcs", { keepCustomKinds: true });
@@ -147,12 +153,12 @@ try {
   const ejected = ejectTemplate(kitRoot, "service");
   fs.writeFileSync(ejected.outFull, "-- CUSTOM HEADER {{Name}}\nreturn {}\n", "utf8");
   makeKind(kitRoot, kitArch, "service", "Combat");
-  const combatSrc = fs.readFileSync(path.join(kitRoot, "src/Services/CombatService.server.luau"), "utf8");
+  const combatSrc = fs.readFileSync(path.join(kitRoot, "src/Services/CombatService.luau"), "utf8");
   assert.ok(combatSrc.includes("-- CUSTOM HEADER Combat"));
 
-  // 10. Flite preset + Flite unit indexer (server/client/shared, states, exposed methods, FliteTypes)
-  const fliteRoot = path.join(tmp, "flite");
-  const fliteArch = initProject(fliteRoot, "flite");
+  // 10. Flite boot routing + Flite unit indexer across Feature-Sliced (server/client/shared, states, exposed methods, FliteTypes)
+  const fliteRoot = path.join(tmp, "flite-fs");
+  const fliteArch = initProject(fliteRoot, "feature-sliced");
   assert.ok(fs.existsSync(path.join(fliteRoot, "src/Boot/ServerBoot.server.luau")));
   assert.ok(fs.existsSync(path.join(fliteRoot, "src/Boot/ClientBoot.client.luau")));
   makeKind(fliteRoot, fliteArch, "feature", "Coins");
@@ -187,7 +193,11 @@ try {
   assert.ok(!depPlan2.planned.some((p) => p.id === "Echo"), "existing deps must be skipped");
   assert.equal(depPlan2.skipped[0].id, "Echo");
 
-  console.log("ALL SMOKE TESTS PASSED (v0.4.0: VCS, Feature-Sliced, Flite, Custom, Classic, Collisions, Starter Kit, Custom Templates, Flite deps)");
+  // Also verify Classic uses src/Shared/Libraries for Flite deps
+  const classicDeps = installFliteDependencies(classicRoot, classicArch, { dryRun: true });
+  assert.ok(classicDeps.planned[0].cmd.endsWith("src/Shared/Libraries/Echo"));
+
+  console.log("ALL SMOKE TESTS PASSED (v0.4.0: All 5 Flite-powered architectures — Feature-Sliced, VCS, ECS, Classic, Custom)");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
