@@ -18,18 +18,10 @@ function isServerContext(document, docText) {
   return /\bFlite\.server\s*\(/.test(docText) || /(?:\.server|Server)\.luau?$/i.test(fsPath);
 }
 
-function lookupFliteUnit(fliteUnits, role, name, allowSharedFallback) {
-  return (
-    fliteUnits.get(`${role}:${name}`) ||
-    (allowSharedFallback && role === "server" ? fliteUnits.get(`shared:${name}`) : null) ||
-    null
-  );
-}
-
 function resolveFliteVar(docText, varName) {
   const escaped = varName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(
-    `\\blocal\\s+${escaped}\\s*=\\s*(?:self:(useClient|useShared|use)|Flite\\.(useShared|use))\\s*\\(\\s*["']([^"']+)["']\\s*\\)`
+    `\\blocal\\s+${escaped}\\s*=\\s*(?:self:(useServer|useClient|useShared)|Flite\\.(useServer|useShared))\\s*\\(\\s*["']([^"']+)["']\\s*\\)`
   );
   const m = docText.match(re);
   if (!m) return null;
@@ -90,24 +82,17 @@ function createIntelliSenseProviders(getIndexForUri) {
             }
           }
 
-          // B. First arg of Flite.use / self:use / self:useClient / self:useShared / Flite.useShared / self:useState
+          // B. First arg of Flite.useServer / Flite.useShared / self:useServer / self:useClient / self:useShared / self:useState
           const fliteLookupMatch = linePrefix.match(
-            /(?:Flite\.(useShared|use)|:(useClient|useShared|useState|use))\s*\(\s*["'][^"']*$/
+            /(?:Flite\.(useServer|useShared)|:(useServer|useClient|useShared|useState))\s*\(\s*["'][^"']*$/
           );
           if (fliteLookupMatch) {
             const callKind = fliteLookupMatch[1] || fliteLookupMatch[2];
-            const inServer = isServerContext(document, document.getText());
-            const allowedRoles =
-              callKind === "useClient"
-                ? new Set(["client"])
-                : callKind === "useShared"
-                  ? new Set(["shared"])
-                  : callKind === "use" && inServer
-                    ? new Set(["server", "shared"])
-                    : new Set(["server"]);
+            const wantedRole =
+              callKind === "useClient" ? "client" : callKind === "useShared" ? "shared" : "server";
             const items = [];
             for (const unit of fliteUnits.values()) {
-              if (!allowedRoles.has(unit.role)) continue;
+              if (unit.role !== wantedRole) continue;
               const item = new vscode.CompletionItem(unit.name, vscode.CompletionItemKind.Module);
               item.detail = `Flite.${unit.role} (${unit.rel})`;
               item.documentation = formatFliteUnitDoc(unit);
@@ -116,13 +101,13 @@ function createIntelliSenseProviders(getIndexForUri) {
             if (items.length) return items;
           }
 
-          // C. Proxy member completion: `coinsUnit.|` where `local coinsUnit = self:use("Coins")`
+          // C. Proxy member completion: `coinsUnit.|` where `local coinsUnit = self:useServer("Coins")`
           const memberMatch = linePrefix.match(/\b([A-Za-z_][A-Za-z0-9_]*)\.\s*[A-Za-z0-9_]*$/);
           if (memberMatch) {
             const docText = document.getText();
             const inServer = isServerContext(document, docText);
             const resolved = resolveFliteVar(docText, memberMatch[1]);
-            const unit = resolved ? lookupFliteUnit(fliteUnits, resolved.role, resolved.name, inServer) : null;
+            const unit = resolved ? fliteUnits.get(resolved.key) : null;
             if (unit) {
               const items = [];
               for (const m of unit.methods) {
@@ -225,12 +210,12 @@ function createIntelliSenseProviders(getIndexForUri) {
         }
 
         const fliteHoverCall = tok.beforeQuote.match(
-          /(?:Flite\.(useShared|use)|:(useClient|useShared|useState|use))\s*\(\s*$/
+          /(?:Flite\.(useServer|useShared)|:(useServer|useClient|useShared|useState))\s*\(\s*$/
         );
         if (fliteHoverCall) {
           const callKind = fliteHoverCall[1] || fliteHoverCall[2];
           const role = callKind === "useClient" ? "client" : callKind === "useShared" ? "shared" : "server";
-          const unit = lookupFliteUnit(idx.fliteUnits, role, tok.value, isServerContext(document, document.getText()));
+          const unit = idx.fliteUnits.get(`${role}:${tok.value}`);
           if (unit) {
             return new vscode.Hover(formatFliteUnitDoc(unit));
           }
@@ -267,12 +252,12 @@ function createIntelliSenseProviders(getIndexForUri) {
         }
 
         const fliteDefCall = tok.beforeQuote.match(
-          /(?:Flite\.(useShared|use)|:(useClient|useShared|useState|use))\s*\(\s*$/
+          /(?:Flite\.(useServer|useShared)|:(useServer|useClient|useShared|useState))\s*\(\s*$/
         );
         if (fliteDefCall) {
           const callKind = fliteDefCall[1] || fliteDefCall[2];
           const role = callKind === "useClient" ? "client" : callKind === "useShared" ? "shared" : "server";
-          const unit = lookupFliteUnit(idx.fliteUnits, role, tok.value, isServerContext(document, document.getText()));
+          const unit = idx.fliteUnits.get(`${role}:${tok.value}`);
           if (unit) {
             return new vscode.Location(vscode.Uri.file(unit.full), new vscode.Position(unit.line, 0));
           }

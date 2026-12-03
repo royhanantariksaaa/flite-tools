@@ -45,7 +45,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Flite = require(ReplicatedStorage.Libraries.Flite)
 
 return Flite.client("{{Name}}", function(self: Flite.Client)
-\tlocal serverUnit = self:use("{{Name}}")
+\tlocal serverUnit = self:useServer("{{Name}}")
 \tlocal value = self:useState("{{Name}}", "value")
 
 \tself:onStart(function()
@@ -72,7 +72,7 @@ local Flite = require(ReplicatedStorage.Libraries.Flite)
 
 return Flite.server("{{Name}}Service", function(self: Flite.Server)
 \tself:onInit(function()
-\t\t-- Wire dependencies here via self:use("...")
+\t\t-- Wire dependencies here via self:useServer("...") / self:useShared("...")
 \tend)
 
 \tself:onStart(function()

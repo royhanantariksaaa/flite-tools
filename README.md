@@ -26,7 +26,7 @@ Link globally with `npm link` inside this repo to use `flite` anywhere on your m
 
 1. Install `vscode-extension/flite-vscode-0.4.0.vsix` (or open `vscode-extension/` and press **F5**).
 2. Open any Roblox project folder and look at the **Flite** panel in the Explorer sidebar (or press `Ctrl+Shift+P` → `Flite: Initialize Project` / `Flite: Make...` / `Ctrl+Alt+M`).
-3. Enjoy instant autocomplete, Hover docs, and `Ctrl+Click` Go-to-Definition for `Flite.use(...)`, `self:use(...)`, `self:useState(...)`, `self:useShared(...)`, `CollectionService` tags, and direct `require(...)`.
+3. Enjoy instant autocomplete, Hover docs, and `Ctrl+Click` Go-to-Definition for `Flite.useServer(...)`, `self:useServer(...)`, `self:useClient(...)`, `self:useState(...)`, `self:useShared(...)`, `CollectionService` tags, and direct `require(...)`.
 
 ## Built-In Architectures (All Flite + Weave Powered)
 
