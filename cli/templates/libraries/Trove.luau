@@ -10,10 +10,12 @@
 	    bits  0..29 (0x3FFFFFFF) : tail index (starts at 1; entries live at 2..tail)
 	    bit      30 (0x40000000) : FLAG_HAS_META (custom cleanup method / RenderStep tag)
 	    bit      31 (0x80000000) : FLAG_CLEANING (re-entrancy guard)
+	- Optional `Trove.new(capacity)` pre-allocation to eliminate array growth reallocs.
+	- Bounded freelist pool (`Trove.acquire()` / `Trove.release()` / `trove:Release()`) for 0-alloc hot loops.
 	- Zero wrapper table allocations on `:Add()` (1 slot per object in the 99.9% common path).
 	- Zero closure allocations on `:BindToRenderStep()`.
-	- O(1) swap-with-tail `:Remove()` / `:Pop()`.
-	- LIFO cleanup order; keeps backing array capacity on `:Clean()` for zero-alloc reuse.
+	- C-level `table.find(self, obj, 2)` + O(1) swap-with-tail `:Remove()` / `:Pop()`.
+	- Inlined hot-path LIFO `:Clean()` with error-safe draining (a throwing callback never bricks the Trove or leaks remaining items).
 ]=]
 
 local RunService = game:GetService("RunService")
@@ -25,6 +27,11 @@ local FLAG_CLEANING = 0x80000000
 -- Unique numeric sentinel for BindToRenderStep entries (cannot collide with method name strings)
 local RENDER_STEP_MARKER = 1
 
+-- Bounded freelist pool for zero-allocation hot-path Trove reuse
+local MAX_POOL_SIZE = 128
+local pool: { any } = table.create(MAX_POOL_SIZE)
+local poolCount = 0
+
 -- Weak-keyed side table ONLY touched when FLAG_HAS_META is set (0.1% of Troves)
 local CUSTOM_META: { [any]: { [number]: any } } = setmetatable({} :: any, { __mode = "k" })
 
@@ -32,6 +39,48 @@ local Trove = {}
 Trove.__index = Trove
 
 export type Trove = typeof(setmetatable({} :: { any }, Trove))
+
+local function cleanupTable(obj: any)
+	local fn = obj.Destroy
+	if type(fn) == "function" then
+		fn(obj)
+		return
+	end
+	fn = obj.Disconnect
+	if type(fn) == "function" then
+		fn(obj)
+		return
+	end
+	fn = obj.cancel
+	if type(fn) == "function" then
+		fn(obj)
+		return
+	end
+	fn = obj.destroy
+	if type(fn) == "function" then
+		fn(obj)
+		return
+	end
+	fn = obj.disconnect
+	if type(fn) == "function" then
+		fn(obj)
+		return
+	end
+	fn = obj.Clean
+	if type(fn) == "function" then
+		fn(obj)
+		return
+	end
+	fn = obj.clean
+	if type(fn) == "function" then
+		fn(obj)
+		return
+	end
+	fn = obj.Cancel
+	if type(fn) == "function" then
+		fn(obj)
+	end
+end
 
 local function cleanupDefault(obj: any)
 	local ty = type(obj)
@@ -45,45 +94,7 @@ local function cleanupDefault(obj: any)
 			obj:Destroy()
 		end
 	elseif ty == "table" then
-		local fn = obj.Destroy
-		if type(fn) == "function" then
-			fn(obj)
-			return
-		end
-		fn = obj.Disconnect
-		if type(fn) == "function" then
-			fn(obj)
-			return
-		end
-		fn = obj.destroy
-		if type(fn) == "function" then
-			fn(obj)
-			return
-		end
-		fn = obj.disconnect
-		if type(fn) == "function" then
-			fn(obj)
-			return
-		end
-		fn = obj.Clean
-		if type(fn) == "function" then
-			fn(obj)
-			return
-		end
-		fn = obj.clean
-		if type(fn) == "function" then
-			fn(obj)
-			return
-		end
-		fn = obj.Cancel
-		if type(fn) == "function" then
-			fn(obj)
-			return
-		end
-		fn = obj.cancel
-		if type(fn) == "function" then
-			fn(obj)
-		end
+		cleanupTable(obj)
 	elseif ty == "thread" then
 		if obj ~= coroutine.running() then
 			pcall(task.cancel, obj)
@@ -102,10 +113,55 @@ local function cleanupWithTag(obj: any, tag: any)
 end
 
 --[=[
-	Creates a new Trove. Allocates a single 1-element array table (no hash part).
+	Creates a new Trove. Allocates a single array-only table (no hash part).
+	Pass optional `capacity` to pre-size the backing array and avoid growth reallocations.
 ]=]
-function Trove.new(): Trove
+function Trove.new(capacity: number?): Trove
+	if capacity ~= nil and capacity > 0 then
+		local t = table.create(capacity + 1)
+		t[1] = 1
+		return setmetatable(t :: any, Trove)
+	end
 	return setmetatable({ 1 } :: any, Trove)
+end
+
+--[=[
+	Acquires a Trove from the internal freelist pool (0 allocations on hit),
+	falling back to `Trove.new(capacity)` when the pool is empty.
+]=]
+function Trove.acquire(capacity: number?): Trove
+	if poolCount > 0 then
+		local t = pool[poolCount]
+		pool[poolCount] = nil
+		poolCount -= 1
+		return t
+	end
+	return Trove.new(capacity)
+end
+
+--[=[
+	Cleans a Trove and returns it to the internal freelist pool for zero-alloc reuse.
+]=]
+function Trove.release(trove: Trove)
+	trove:Clean()
+	if poolCount < MAX_POOL_SIZE then
+		poolCount += 1
+		pool[poolCount] = trove
+	end
+end
+
+--[=[
+	Returns the number of tracked objects in the Trove.
+]=]
+function Trove:Size(): number
+	return bit32.band(self[1], COUNT_MASK) - 1
+end
+
+--[=[
+	Returns true if the Trove has no tracked objects.
+]=]
+function Trove:IsEmpty(): boolean
+	return bit32.band(self[1], COUNT_MASK) <= 1
 end
 
 --[=[
@@ -213,12 +269,12 @@ end
 --[=[
 	Creates a child Trove owned by this Trove.
 ]=]
-function Trove:Extend(): Trove
-	return self:Add(Trove.new())
+function Trove:Extend(capacity: number?): Trove
+	return self:Add(Trove.new(capacity))
 end
 
 --[=[
-	Detaches an object from the Trove WITHOUT cleaning it (O(1) swap-with-tail).
+	Detaches an object from the Trove WITHOUT cleaning it (C-level `table.find` + O(1) swap-with-tail).
 	Returns true if the object was found and removed.
 ]=]
 function Trove:Pop(obj: any): boolean
@@ -229,31 +285,30 @@ function Trove:Pop(obj: any): boolean
 	if bit32.btest(h, FLAG_CLEANING) then
 		return false
 	end
+	local idx = table.find(self, obj, 2)
+	if idx == nil then
+		return false
+	end
 	local tail = bit32.band(h, COUNT_MASK)
-	for i = 2, tail do
-		if self[i] == obj then
-			if i ~= tail then
-				self[i] = self[tail]
+	if idx ~= tail then
+		self[idx] = self[tail]
+	end
+	self[tail] = nil
+	if bit32.btest(h, FLAG_HAS_META) then
+		local meta = CUSTOM_META[self]
+		if meta ~= nil then
+			if idx ~= tail then
+				meta[idx] = meta[tail]
 			end
-			self[tail] = nil
-			if bit32.btest(h, FLAG_HAS_META) then
-				local meta = CUSTOM_META[self]
-				if meta ~= nil then
-					if i ~= tail then
-						meta[i] = meta[tail]
-					end
-					meta[tail] = nil
-				end
-			end
-			self[1] = h - 1
-			return true
+			meta[tail] = nil
 		end
 	end
-	return false
+	self[1] = h - 1
+	return true
 end
 
 --[=[
-	Removes an object from the Trove AND cleans it up immediately (O(1) swap-with-tail).
+	Removes an object from the Trove AND cleans it up immediately (C-level `table.find` + O(1) swap-with-tail).
 	Returns true if the object was found and cleaned.
 ]=]
 function Trove:Remove(obj: any): boolean
@@ -264,34 +319,90 @@ function Trove:Remove(obj: any): boolean
 	if bit32.btest(h, FLAG_CLEANING) then
 		return false
 	end
+	local idx = table.find(self, obj, 2)
+	if idx == nil then
+		return false
+	end
 	local tail = bit32.band(h, COUNT_MASK)
-	for i = 2, tail do
-		if self[i] == obj then
-			local tag = nil
-			if bit32.btest(h, FLAG_HAS_META) then
-				local meta = CUSTOM_META[self]
-				if meta ~= nil then
-					tag = meta[i]
-					if i ~= tail then
-						meta[i] = meta[tail]
-					end
-					meta[tail] = nil
-				end
+	local tag = nil
+	if bit32.btest(h, FLAG_HAS_META) then
+		local meta = CUSTOM_META[self]
+		if meta ~= nil then
+			tag = meta[idx]
+			if idx ~= tail then
+				meta[idx] = meta[tail]
 			end
-			if i ~= tail then
-				self[i] = self[tail]
-			end
-			self[tail] = nil
-			self[1] = h - 1
-			cleanupWithTag(obj, tag)
-			return true
+			meta[tail] = nil
 		end
 	end
-	return false
+	if idx ~= tail then
+		self[idx] = self[tail]
+	end
+	self[tail] = nil
+	self[1] = h - 1
+	cleanupWithTag(obj, tag)
+	return true
+end
+
+local function drainFast(self: any, tail: number)
+	for i = tail, 2, -1 do
+		local obj = self[i]
+		if obj ~= nil then
+			self[i] = nil
+			local ty = type(obj)
+			if ty == "function" then
+				obj()
+			elseif ty == "userdata" then
+				local rbxType = typeof(obj)
+				if rbxType == "RBXScriptConnection" then
+					obj:Disconnect()
+				elseif rbxType == "Instance" then
+					obj:Destroy()
+				end
+			elseif ty == "table" then
+				cleanupTable(obj)
+			elseif ty == "thread" and obj ~= coroutine.running() then
+				pcall(task.cancel, obj)
+			end
+		end
+	end
+end
+
+local function drainMeta(self: any, meta: { [number]: any }?, tail: number)
+	for i = tail, 2, -1 do
+		local obj = self[i]
+		if obj ~= nil then
+			self[i] = nil
+			local tag = if meta ~= nil then meta[i] else nil
+			if tag == nil then
+				local ty = type(obj)
+				if ty == "function" then
+					obj()
+				elseif ty == "userdata" then
+					local rbxType = typeof(obj)
+					if rbxType == "RBXScriptConnection" then
+						obj:Disconnect()
+					elseif rbxType == "Instance" then
+						obj:Destroy()
+					end
+				elseif ty == "table" then
+					cleanupTable(obj)
+				elseif ty == "thread" and obj ~= coroutine.running() then
+					pcall(task.cancel, obj)
+				end
+			elseif tag == RENDER_STEP_MARKER then
+				RunService:UnbindFromRenderStep(obj)
+			else
+				obj[tag](obj)
+			end
+		end
+	end
 end
 
 --[=[
 	Cleans up all tracked objects in LIFO order and resets the Trove for reuse.
+	Zero closures allocated; error-safe: if a cleanup callback throws, all remaining
+	items still clean and the Trove resets cleanly before re-throwing the first error.
 ]=]
 function Trove:Clean()
 	local h = self[1]
@@ -305,30 +416,39 @@ function Trove:Clean()
 
 	self[1] = bit32.bor(h, FLAG_CLEANING)
 
+	local firstErr: any = nil
 	if bit32.btest(h, FLAG_HAS_META) then
 		local meta = CUSTOM_META[self]
 		CUSTOM_META[self] = nil
-		for i = tail, 2, -1 do
-			local obj = self[i]
-			self[i] = nil
-			if obj ~= nil then
-				local tag = if meta ~= nil then meta[i] else nil
-				cleanupWithTag(obj, tag)
+		while true do
+			local ok, err = pcall(drainMeta, self, meta, tail)
+			if ok then
+				break
+			end
+			if firstErr == nil then
+				firstErr = err
 			end
 		end
 	else
-		for i = tail, 2, -1 do
-			local obj = self[i]
-			self[i] = nil
-			if obj ~= nil then
-				cleanupDefault(obj)
+		while true do
+			local ok, err = pcall(drainFast, self, tail)
+			if ok then
+				break
+			end
+			if firstErr == nil then
+				firstErr = err
 			end
 		end
 	end
 
 	self[1] = 1
+
+	if firstErr ~= nil then
+		error(firstErr, 2)
+	end
 end
 
 Trove.Destroy = Trove.Clean
+Trove.Release = Trove.release
 
 return Trove

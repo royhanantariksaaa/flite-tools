@@ -337,6 +337,61 @@ local function attachContinuation(self: any, child: any, onResolved: any, onReje
 	end
 end
 
+local function registerCancelHook(self: any, hook: (() -> ())?): boolean
+	local flags = self[F_FLAGS]
+	local status = bit32.band(flags, STATUS_MASK)
+	if status == STATUS_CANCELLED then
+		if hook then
+			spawnPooled(hook)
+		end
+		return true
+	end
+	if hook and status == STATUS_STARTED then
+		local existing = self[F_CANCEL]
+		if existing == nil then
+			self[F_FLAGS] = bit32.bor(flags, FLAG_INLINE_CANCEL)
+			self[F_CANCEL] = hook
+		elseif bit32.band(flags, FLAG_INLINE_CANCEL) ~= 0 then
+			self[F_FLAGS] = bit32.band(flags, bit32.bnot(FLAG_INLINE_CANCEL))
+			self[F_CANCEL] = { existing, hook }
+		else
+			table.insert(existing, hook)
+		end
+	end
+	return false
+end
+
+local function runExecutor(self: any, executor: any, resolve: any, reject: any, onCancel: any)
+	self[F_THREAD] = coroutine.running()
+	local ok, err = pcall(executor, resolve, reject, onCancel)
+	self[F_THREAD] = nil
+	if not ok and bit32.band(self[F_FLAGS], STATUS_MASK) == STATUS_STARTED then
+		rejectNode(self, err)
+	end
+end
+
+local function runTry0(self: any, fn: any)
+	self[F_THREAD] = coroutine.running()
+	local res = table.pack(pcall(fn))
+	self[F_THREAD] = nil
+	if res[1] then
+		resolveNode(self, table.unpack(res, 2, res.n))
+	else
+		rejectNode(self, res[2])
+	end
+end
+
+local function runTryArgs(self: any, fn: any, args: any)
+	self[F_THREAD] = coroutine.running()
+	local res = table.pack(pcall(fn, table.unpack(args, 1, args.n)))
+	self[F_THREAD] = nil
+	if res[1] then
+		resolveNode(self, table.unpack(res, 2, res.n))
+	else
+		rejectNode(self, res[2])
+	end
+end
+
 -- === STATIC CONSTRUCTORS ===
 function Promise.new(executor: (resolve: (...any) -> (), reject: (...any) -> (), onCancel: ((() -> ()) -> boolean)) -> ()): any
 	local self = createNode(STATUS_STARTED, nil)
@@ -350,36 +405,10 @@ function Promise.new(executor: (resolve: (...any) -> (), reject: (...any) -> (),
 	end
 
 	local function onCancel(hook: (() -> ())?): boolean
-		local flags = self[F_FLAGS]
-		local status = bit32.band(flags, STATUS_MASK)
-		if status == STATUS_CANCELLED then
-			if hook then
-				spawnPooled(hook)
-			end
-			return true
-		end
-		if hook and status == STATUS_STARTED then
-			local existing = self[F_CANCEL]
-			if existing == nil then
-				self[F_FLAGS] = bit32.bor(flags, FLAG_INLINE_CANCEL)
-				self[F_CANCEL] = hook
-			elseif bit32.band(flags, FLAG_INLINE_CANCEL) ~= 0 then
-				self[F_FLAGS] = bit32.band(flags, bit32.bnot(FLAG_INLINE_CANCEL))
-				self[F_CANCEL] = { existing, hook }
-			else
-				table.insert(existing, hook)
-			end
-		end
-		return false
+		return registerCancelHook(self, hook)
 	end
 
-	self[F_THREAD] = task.spawn(function()
-		local ok, err = pcall(executor, resolve, reject, onCancel)
-		if not ok and bit32.band(self[F_FLAGS], STATUS_MASK) == STATUS_STARTED then
-			rejectNode(self, err)
-		end
-	end)
-
+	spawnPooled(runExecutor, self, executor, resolve, reject, onCancel)
 	return self
 end
 
@@ -415,26 +444,10 @@ end
 
 function Promise.try(fn: (...any) -> ...any, ...: any): any
 	local self = createNode(STATUS_STARTED, nil)
-	local argCount = select("#", ...)
-	if argCount == 0 then
-		self[F_THREAD] = task.spawn(function()
-			local res = table.pack(pcall(fn))
-			if res[1] then
-				resolveNode(self, table.unpack(res, 2, res.n))
-			else
-				rejectNode(self, res[2])
-			end
-		end)
+	if select("#", ...) == 0 then
+		spawnPooled(runTry0, self, fn)
 	else
-		local args = table.pack(...)
-		self[F_THREAD] = task.spawn(function()
-			local res = table.pack(pcall(fn, table.unpack(args, 1, args.n)))
-			if res[1] then
-				resolveNode(self, table.unpack(res, 2, res.n))
-			else
-				rejectNode(self, res[2])
-			end
-		end)
+		spawnPooled(runTryArgs, self, fn, table.pack(...))
 	end
 	return self
 end
