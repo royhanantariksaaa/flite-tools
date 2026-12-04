@@ -68,12 +68,13 @@ function createIntelliSenseProviders(getIndexForUri) {
 
         const fliteUnits = idx.fliteUnits;
         if (fliteUnits && fliteUnits.size > 0) {
-          // A. Second arg of self:useState("Unit", "|") or self:useState(unitVar, "|")
+          // A. Second arg of self:useState("Unit", "|") or self:useState("Unit", |) or self:useState(unitVar, |)
           const stateFieldMatch = linePrefix.match(
-            /:useState\s*\(\s*(?:["']([^"']+)["']|([A-Za-z_][A-Za-z0-9_]*))\s*,\s*["']([^"']*)$/
+            /:useState\s*\(\s*(?:["']([^"']+)["']|([A-Za-z_][A-Za-z0-9_]*))\s*,\s*(?:(["'])([^"']*)|([A-Za-z0-9_]*))$/
           );
           if (stateFieldMatch) {
-            const typed = stateFieldMatch[3] || "";
+            const hasQuote = !!stateFieldMatch[3];
+            const typed = hasQuote ? stateFieldMatch[4] || "" : stateFieldMatch[5] || "";
             const replaceRange = new vscode.Range(
               position.line,
               position.character - typed.length,
@@ -86,14 +87,15 @@ function createIntelliSenseProviders(getIndexForUri) {
             const unit = targetKey ? fliteUnits.get(targetKey) : null;
             if (unit && unit.states.length) {
               return unit.states.map((st, i) => {
-                const item = new vscode.CompletionItem(st.name, vscode.CompletionItemKind.Field);
+                const label = hasQuote ? st.name : `"${st.name}"`;
+                const item = new vscode.CompletionItem(label, vscode.CompletionItemKind.Field);
                 item.detail = `Flite ${st.kind} (${unit.name})`;
                 item.documentation = new vscode.MarkdownString(
                   `**${unit.name}.${st.name}** — \`${st.kind}\`\n\nDefined in \`${unit.rel}:${st.line + 1}\``
                 );
                 item.range = replaceRange;
-                item.insertText = st.name;
-                item.filterText = st.name;
+                item.insertText = hasQuote ? st.name : `"${st.name}"`;
+                item.filterText = hasQuote ? st.name : `"${st.name}" ${st.name}`;
                 item.sortText = `0_${st.name}`;
                 if (i === 0) item.preselect = true;
                 return item;
@@ -101,13 +103,14 @@ function createIntelliSenseProviders(getIndexForUri) {
             }
           }
 
-          // B. First arg of Flite.useServer / Flite.useShared / self:useServer / self:useClient / self:useShared / self:useState
+          // B. First arg of Flite.useServer / Flite.useShared / self:useServer / self:useClient / self:useShared / self:useState (with or without quotes!)
           const fliteLookupMatch = linePrefix.match(
-            /(?:Flite\.(useServer|useShared)|:(useServer|useClient|useShared|useState))\s*\(\s*["']([^"']*)$/
+            /(?:Flite\.(useServer|useShared)|:(useServer|useClient|useShared|useState))\s*\(\s*(?:(["'])([^"']*)|([A-Za-z0-9_]*))$/
           );
           if (fliteLookupMatch) {
             const callKind = fliteLookupMatch[1] || fliteLookupMatch[2];
-            const typed = fliteLookupMatch[3] || "";
+            const hasQuote = !!fliteLookupMatch[3];
+            const typed = hasQuote ? fliteLookupMatch[4] || "" : fliteLookupMatch[5] || "";
             const replaceRange = new vscode.Range(
               position.line,
               position.character - typed.length,
@@ -116,19 +119,30 @@ function createIntelliSenseProviders(getIndexForUri) {
             );
             const wantedRole =
               callKind === "useClient" ? "client" : callKind === "useShared" ? "shared" : "server";
-            const items = [];
-            for (const unit of fliteUnits.values()) {
-              if (unit.role !== wantedRole) continue;
-              const item = new vscode.CompletionItem(unit.name, vscode.CompletionItemKind.Module);
-              item.detail = `Flite.${unit.role} (${unit.rel})`;
+            const units = [...fliteUnits.values()].filter((u) => {
+              if (u.role !== wantedRole) return false;
+              if (callKind === "useState") return u.states.length > 0;
+              return true;
+            });
+            const candidates =
+              units.length > 0
+                ? units
+                : [...fliteUnits.values()].filter((u) => u.role === wantedRole);
+            const items = candidates.map((unit, i) => {
+              const label = hasQuote ? unit.name : `"${unit.name}"`;
+              const item = new vscode.CompletionItem(label, vscode.CompletionItemKind.Module);
+              item.detail =
+                callKind === "useState" && unit.states.length
+                  ? `states: ${unit.states.map((s) => s.name).join(", ")}`
+                  : `Flite.${unit.role} (${unit.rel})`;
               item.documentation = formatFliteUnitDoc(unit);
               item.range = replaceRange;
-              item.insertText = unit.name;
-              item.filterText = unit.name;
+              item.insertText = hasQuote ? unit.name : `"${unit.name}"`;
+              item.filterText = hasQuote ? unit.name : `"${unit.name}" ${unit.name}`;
               item.sortText = `0_${unit.name}`;
-              if (items.length === 0) item.preselect = true;
-              items.push(item);
-            }
+              if (i === 0) item.preselect = true;
+              return item;
+            });
             if (items.length) return items;
           }
 
@@ -295,6 +309,8 @@ function createIntelliSenseProviders(getIndexForUri) {
     },
     '"',
     "'",
+    "(",
+    ",",
     ".",
     ":",
     " "
@@ -456,6 +472,68 @@ function createIntelliSenseProviders(getIndexForUri) {
         const linePrefix = document.lineAt(position).text.slice(0, position.character);
         const idx = await getIndexForUri(document.uri);
         if (!idx?.fliteUnits || idx.fliteUnits.size === 0) return undefined;
+
+        // A. Live options signature for `self:useState(`, `self:useServer(`, `self:useClient(`, `self:useShared(`
+        const hookSig = linePrefix.match(
+          /(?:Flite\.(useServer|useShared)|:(useServer|useClient|useShared|useState))\s*\(([^()]*)$/
+        );
+        if (hookSig) {
+          const callKind = hookSig[1] || hookSig[2];
+          const argsText = hookSig[3] || "";
+          const activeArg = (argsText.match(/,/g) || []).length;
+
+          if (callKind === "useState") {
+            const stateUnits = [...idx.fliteUnits.values()].filter((u) => u.role === "server" && u.states.length > 0);
+            const targetUnion = stateUnits.length
+              ? stateUnits.map((u) => `"${u.name}"`).join(" | ")
+              : "string";
+
+            // Narrow `field` options if arg #1 already specifies a unit name or proxy variable
+            let fieldUnion = "string";
+            const firstArgM = argsText.match(/^\s*(?:["']([^"']+)["']|([A-Za-z_][A-Za-z0-9_]*))\s*,/);
+            if (firstArgM) {
+              const targetKey = firstArgM[1]
+                ? `server:${firstArgM[1]}`
+                : resolveFliteVar(document.getText(), firstArgM[2])?.key;
+              const unit = targetKey ? idx.fliteUnits.get(targetKey) : null;
+              if (unit && unit.states.length) {
+                fieldUnion = unit.states.map((s) => `"${s.name}"`).join(" | ");
+              }
+            }
+
+            const p1 = `target: ${targetUnion}`;
+            const p2 = `field: ${fieldUnion}`;
+            const p3 = "callback?: (newValue: any, oldValue: any) -> ()";
+            const sig = new vscode.SignatureInformation(
+              `useState(${p1}, ${p2}, ${p3}) -> ReactiveState<any>`,
+              new vscode.MarkdownString("Bind to a replicated state field on a Flite server unit.")
+            );
+            sig.parameters = [p1, p2, p3].map((p) => new vscode.ParameterInformation(p));
+            const help = new vscode.SignatureHelp();
+            help.signatures = [sig];
+            help.activeSignature = 0;
+            help.activeParameter = Math.min(activeArg, 2);
+            return help;
+          }
+
+          const role = callKind === "useClient" ? "client" : callKind === "useShared" ? "shared" : "server";
+          const matching = [...idx.fliteUnits.values()].filter((u) => u.role === role);
+          if (matching.length) {
+            const nameUnion = matching.map((u) => `"${u.name}"`).join(" | ");
+            const p1 = `${role}Name: ${nameUnion}`;
+            const ret = role === "client" ? "ClientUnit" : role === "shared" ? "SharedProxy" : "ServerProxy";
+            const sig = new vscode.SignatureInformation(
+              `${callKind}(${p1}) -> ${ret}`,
+              new vscode.MarkdownString(`Resolve a registered Flite.${role} unit.`)
+            );
+            sig.parameters = [new vscode.ParameterInformation(p1)];
+            const help = new vscode.SignatureHelp();
+            help.signatures = [sig];
+            help.activeSignature = 0;
+            help.activeParameter = 0;
+            return help;
+          }
+        }
 
         const inlineSig = linePrefix.match(
           /(?:self:(useServer|useClient|useShared)|Flite\.(useServer|useShared))\s*\(\s*["']([^"']+)["']\s*\)\s*([:.])\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)$/
