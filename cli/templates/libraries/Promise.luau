@@ -85,12 +85,14 @@ local function threadRunner()
 	end
 end
 
-local function spawnPooled(fn: (...any) -> (), ...: any)
+local function spawnPooled(fn: (...any) -> (), ...: any): thread
 	if not freeThread then
 		freeThread = coroutine.create(threadRunner)
 		coroutine.resume(freeThread :: thread)
 	end
-	task.spawn(freeThread :: thread, fn, ...)
+	local co = freeThread :: thread
+	task.spawn(co, fn, ...)
+	return co
 end
 
 -- === CORE INTERNALS ===
@@ -101,11 +103,14 @@ end
 Promise.is = isPromise
 
 local function createNode(flags: number, parent: any?): any
-	local node = table.create(6)
-	node[F_FLAGS] = flags
+	local node
 	if parent ~= nil then
+		node = table.create(6)
 		node[F_PARENT] = parent
+	else
+		node = table.create(2)
 	end
+	node[F_FLAGS] = flags
 	return setmetatable(node, Promise)
 end
 
@@ -362,7 +367,6 @@ local function registerCancelHook(self: any, hook: (() -> ())?): boolean
 end
 
 local function runExecutor(self: any, executor: any, resolve: any, reject: any, onCancel: any)
-	self[F_THREAD] = coroutine.running()
 	local ok, err = pcall(executor, resolve, reject, onCancel)
 	self[F_THREAD] = nil
 	if not ok and bit32.band(self[F_FLAGS], STATUS_MASK) == STATUS_STARTED then
@@ -371,7 +375,6 @@ local function runExecutor(self: any, executor: any, resolve: any, reject: any, 
 end
 
 local function runTry0(self: any, fn: any)
-	self[F_THREAD] = coroutine.running()
 	local res = table.pack(pcall(fn))
 	self[F_THREAD] = nil
 	if res[1] then
@@ -382,7 +385,6 @@ local function runTry0(self: any, fn: any)
 end
 
 local function runTryArgs(self: any, fn: any, args: any)
-	self[F_THREAD] = coroutine.running()
 	local res = table.pack(pcall(fn, table.unpack(args, 1, args.n)))
 	self[F_THREAD] = nil
 	if res[1] then
@@ -400,15 +402,41 @@ function Promise.new(executor: (resolve: (...any) -> (), reject: (...any) -> (),
 		resolveNode(self, ...)
 	end
 
-	local function reject(...)
-		rejectNode(self, ...)
+	-- Arity-specialized closure elision via Luau VM debug.info(fn, "a"):
+	-- skips allocating unused `reject` / `onCancel` closures when executor doesn't declare them.
+	local reject: any = nil
+	local onCancel: any = nil
+	local needsAll = true
+	if type(executor) == "function" then
+		local nparams, isVararg = debug.info(executor, "a")
+		if not isVararg then
+			needsAll = false
+			if nparams >= 2 then
+				reject = function(...)
+					rejectNode(self, ...)
+				end
+			end
+			if nparams >= 3 then
+				onCancel = function(hook: (() -> ())?): boolean
+					return registerCancelHook(self, hook)
+				end
+			end
+		end
+	end
+	if needsAll then
+		reject = function(...)
+			rejectNode(self, ...)
+		end
+		onCancel = function(hook: (() -> ())?): boolean
+			return registerCancelHook(self, hook)
+		end
 	end
 
-	local function onCancel(hook: (() -> ())?): boolean
-		return registerCancelHook(self, hook)
+	local co = spawnPooled(runExecutor, self, executor, resolve, reject, onCancel)
+	-- Only write F_THREAD (slot 4) if executor actually yielded, keeping sync nodes at 2 slots (80B)
+	if bit32.band(self[F_FLAGS], STATUS_MASK) == STATUS_STARTED and co ~= freeThread then
+		self[F_THREAD] = co
 	end
-
-	spawnPooled(runExecutor, self, executor, resolve, reject, onCancel)
 	return self
 end
 
@@ -444,10 +472,14 @@ end
 
 function Promise.try(fn: (...any) -> ...any, ...: any): any
 	local self = createNode(STATUS_STARTED, nil)
+	local co
 	if select("#", ...) == 0 then
-		spawnPooled(runTry0, self, fn)
+		co = spawnPooled(runTry0, self, fn)
 	else
-		spawnPooled(runTryArgs, self, fn, table.pack(...))
+		co = spawnPooled(runTryArgs, self, fn, table.pack(...))
+	end
+	if bit32.band(self[F_FLAGS], STATUS_MASK) == STATUS_STARTED and co ~= freeThread then
+		self[F_THREAD] = co
 	end
 	return self
 end

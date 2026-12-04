@@ -451,4 +451,176 @@ end
 Trove.Destroy = Trove.Clean
 Trove.Release = Trove.release
 
+-- ============================================================================
+-- ZERO-TABLE BUFFER-BACKED HANDLE ARENA (4 bytes per Trove, 0 GC edges)
+--   headBuf : raw u32 buffer (4B/handle) -> head slot index (or intrusive free-handle next)
+--   nextBuf : raw u32 buffer (4B/slot)   -> bits 0..27: next slot | bits 28..31: cached 4-bit kind
+--   slotObjs: single shared flat array   -> 1 GC object total for all arena Troves
+-- ============================================================================
+local ARENA_NEXT_MASK = 0x0FFFFFFF
+local KIND_FN = 0x10000000
+local KIND_CONN = 0x20000000
+local KIND_INST = 0x30000000
+local KIND_TABLE = 0x40000000
+local KIND_THREAD = 0x50000000
+
+local headBuf: buffer? = nil
+local headCap = 0
+local headTop = 0
+local freeHandleHead = 0
+
+local nextBuf: buffer? = nil
+local slotCap = 0
+local slotTop = 0
+local freeSlotHead = 0
+local slotObjs: { any } = {}
+
+local function growHeads()
+	local newCap = if headCap == 0 then 256 else headCap * 2
+	local newBuf = buffer.create(newCap * 4)
+	if headBuf ~= nil then
+		buffer.copy(newBuf, 0, headBuf, 0, headCap * 4)
+	end
+	headBuf = newBuf
+	headCap = newCap
+end
+
+local function growSlots()
+	local newCap = if slotCap == 0 then 512 else slotCap * 2
+	local newBuf = buffer.create(newCap * 4)
+	if nextBuf ~= nil then
+		buffer.copy(newBuf, 0, nextBuf, 0, slotCap * 4)
+	end
+	nextBuf = newBuf
+	slotCap = newCap
+end
+
+--[=[
+	Creates a zero-table Trove handle (a primitive integer; 4 bytes in `headBuf`, 0 GC objects).
+]=]
+function Trove.create(): number
+	if freeHandleHead ~= 0 then
+		local h = freeHandleHead
+		local off = (h - 1) * 4
+		freeHandleHead = buffer.readu32(headBuf :: buffer, off)
+		buffer.writeu32(headBuf :: buffer, off, 0)
+		return h
+	end
+	local h = headTop + 1
+	if h > headCap then
+		growHeads()
+	end
+	headTop = h
+	return h
+end
+
+--[=[
+	Adds an object to an arena Trove handle. Caches the object's 4-bit type tag into
+	the upper nibble (`0xF0000000`) of the intrusive `nextBuf` pointer so `Trove.clean`
+	dispatches on raw integers without calling `type()` or `typeof()`.
+]=]
+function Trove.add(handle: number, obj: any): any
+	if obj == nil then
+		return nil
+	end
+	local kind = 0
+	local ty = type(obj)
+	if ty == "function" then
+		kind = KIND_FN
+	elseif ty == "userdata" then
+		local rbxType = typeof(obj)
+		if rbxType == "RBXScriptConnection" then
+			kind = KIND_CONN
+		elseif rbxType == "Instance" then
+			kind = KIND_INST
+		end
+	elseif ty == "table" then
+		kind = KIND_TABLE
+	elseif ty == "thread" then
+		kind = KIND_THREAD
+	end
+
+	local slot: number
+	if freeSlotHead ~= 0 then
+		slot = freeSlotHead
+		freeSlotHead = buffer.readu32(nextBuf :: buffer, (slot - 1) * 4)
+	else
+		slot = slotTop + 1
+		if slot > slotCap then
+			growSlots()
+		end
+		slotTop = slot
+	end
+
+	local hOff = (handle - 1) * 4
+	local prevHead = buffer.readu32(headBuf :: buffer, hOff)
+	buffer.writeu32(headBuf :: buffer, hOff, slot)
+	buffer.writeu32(nextBuf :: buffer, (slot - 1) * 4, bit32.bor(prevHead, kind))
+	slotObjs[slot] = obj
+	return obj
+end
+
+local function drainArena(headSlot: number)
+	local nb = nextBuf :: buffer
+	local slot = headSlot
+	while slot ~= 0 do
+		local off = (slot - 1) * 4
+		local word = buffer.readu32(nb, off)
+		local nextSlot = bit32.band(word, ARENA_NEXT_MASK)
+		local kind = bit32.band(word, 0xF0000000)
+		local obj = slotObjs[slot]
+		slotObjs[slot] = nil
+		-- Push slot onto intrusive freelist immediately before invoking callback
+		buffer.writeu32(nb, off, freeSlotHead)
+		freeSlotHead = slot
+		slot = nextSlot
+
+		if obj ~= nil then
+			if kind == KIND_FN then
+				obj()
+			elseif kind == KIND_CONN then
+				obj:Disconnect()
+			elseif kind == KIND_INST then
+				obj:Destroy()
+			elseif kind == KIND_TABLE then
+				cleanupTable(obj)
+			elseif kind == KIND_THREAD and obj ~= coroutine.running() then
+				pcall(task.cancel, obj)
+			end
+		end
+	end
+end
+
+--[=[
+	Cleans all objects attached to an arena Trove handle in LIFO order (zero `type`/`typeof` calls).
+]=]
+function Trove.clean(handle: number)
+	if headBuf == nil then
+		return
+	end
+	local hOff = (handle - 1) * 4
+	local headSlot = buffer.readu32(headBuf, hOff)
+	if headSlot == 0 then
+		return
+	end
+	buffer.writeu32(headBuf, hOff, 0)
+	drainArena(headSlot)
+end
+
+--[=[
+	Cleans an arena Trove handle and recycles its handle ID via the intrusive freelist.
+]=]
+function Trove.destroy(handle: number)
+	if headBuf == nil then
+		return
+	end
+	local hOff = (handle - 1) * 4
+	local headSlot = buffer.readu32(headBuf, hOff)
+	buffer.writeu32(headBuf, hOff, freeHandleHead)
+	freeHandleHead = handle
+	if headSlot ~= 0 then
+		drainArena(headSlot)
+	end
+end
+
 return Trove
