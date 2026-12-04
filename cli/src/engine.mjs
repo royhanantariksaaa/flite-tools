@@ -65,7 +65,7 @@ local Flite = require(ReplicatedStorage.Libraries.Flite)
 local FliteTypes = require(ReplicatedStorage.Libraries.FliteTypes)
 
 return Flite.shared("{{Name}}", function(self: FliteTypes.Shared)
-\tself:expose("compute", function(_self, input: number)
+\tself:expose("compute", function(_self, _player, input: number)
 \t\treturn input
 \tend)
 end)
