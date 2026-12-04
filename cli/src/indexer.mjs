@@ -276,7 +276,8 @@ export function indexProject(root, arch) {
     if (
       file.rel.endsWith("FliteTypes.luau") ||
       file.rel.endsWith("Libraries/Tween.luau") ||
-      file.rel.endsWith("Libraries/Promise.luau")
+      file.rel.endsWith("Libraries/Promise.luau") ||
+      file.rel.endsWith("Libraries/Trove.luau")
     ) {
       continue;
     }
