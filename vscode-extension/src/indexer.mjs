@@ -116,6 +116,19 @@ function splitTopLevel(str, delimiter = ",") {
   return parts;
 }
 
+function inferDefaultLuauType(expr) {
+  if (!expr) return "any";
+  const s = expr.trim();
+  if (!s || s === "nil") return "any";
+  if (/^"(?:[^"\\]|\\.)*"$/.test(s) || /^'(?:[^'\\]|\\.)*'$/.test(s)) return "string";
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(s) || /^0x[0-9a-fA-F]+$/.test(s)) return "number";
+  if (s === "true" || s === "false") return "boolean";
+  if (s.startsWith("{") && s.endsWith("}")) return "{ [any]: any }";
+  const ctor = s.match(/^(Vector3|Vector2|CFrame|Color3|UDim2|UDim|NumberRange|NumberSequence|ColorSequence|BrickColor)\./);
+  if (ctor) return ctor[1];
+  return "any";
+}
+
 function parseValidatorArg(token) {
   const s = token.trim();
   const strM = s.match(/^["']([^"']+)["']$/);
@@ -253,7 +266,7 @@ export function indexProject(root, arch) {
   // 2. Scan Luau files for CollectionService tags, exported types, and Flite units
   const tagRe = /(?:GetTagged|AddTag|HasTag|GetInstanceAddedSignal|observeTag|useTagged|getTagged|hasTag)\s*\(\s*(?:[^,"')]+,\s*)?["']([^"']+)["']/g;
   const fliteUnitRe = /\bFlite\.(server|client|shared)\s*\(\s*["']([^"']+)["']/g;
-  const fliteStateRe = /:use(MapState|ValueState|ChannelState|ComputedState|GlobalValue)\s*\(\s*(?:["']([^"']+)["']|\{([\s\S]*?)\})/g;
+  const fliteStateRe = /:use(MapState|ValueState|ChannelState|ComputedState|GlobalValue)\s*\(/g;
   const fliteSignalRe = /:use(Signal|UnreliableSignal|GlobalSignal)\s*\(\s*["']([^"']+)["']/g;
   const fliteExposeRe = /:expose\s*\(/g;
   const selfMethodDeclRe = /\bfunction\s+self\s*([:.])\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)/g;
@@ -290,19 +303,29 @@ export function indexProject(root, arch) {
       const signals = [];
       const methodMap = new Map(); // methodName -> { name, args, paramNames, serverArgs, exposed, hasAllow, line }
 
-      // 2a. States
+      // 2a. States (with inferred valueType from literal defaults!)
       fliteStateRe.lastIndex = 0;
       let sm;
       while ((sm = fliteStateRe.exec(body)) !== null) {
         const kind = sm[1];
+        const openParen = sm.index + sm[0].length - 1;
+        const { block: callBlock } = extractBalanced(body, openParen, "(", ")");
+        if (!callBlock) continue;
+        const callArgs = splitTopLevel(callBlock.slice(1, -1), ",");
+        if (!callArgs.length) continue;
         const absLine = lineOfIndex(text, unit.index + sm.index);
-        if (sm[2]) {
-          states.push({ name: sm[2], kind, line: absLine });
-        } else if (sm[3]) {
-          const keyRe = /\b([A-Za-z_][A-Za-z0-9_]*)\s*=/g;
-          let km;
-          while ((km = keyRe.exec(sm[3])) !== null) {
-            states.push({ name: km[1], kind, line: absLine });
+        const firstArg = callArgs[0];
+        const strM = firstArg.match(/^["']([^"']+)["']$/);
+        if (strM) {
+          const valueType = kind === "ComputedState" ? "any" : inferDefaultLuauType(callArgs[1]);
+          states.push({ name: strM[1], kind, valueType, line: absLine });
+        } else if (firstArg.startsWith("{") && firstArg.endsWith("}")) {
+          const entries = splitTopLevel(firstArg.slice(1, -1).replace(/;/g, ","), ",");
+          for (const entry of entries) {
+            const km = entry.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]+)$/);
+            if (km) {
+              states.push({ name: km[1], kind, valueType: inferDefaultLuauType(km[2]), line: absLine });
+            }
           }
         }
       }
@@ -719,7 +742,7 @@ export function generateFliteTypes(root, arch) {
       const id = safeIdent(u.name);
       const proxyType = `${id}ServerProxy`;
       const proxyMembers = [];
-      for (const st of u.states) proxyMembers.push(`\t${st.name}: ReactiveState<any>,`);
+      for (const st of u.states) proxyMembers.push(`\t${st.name}: ReactiveState<${st.valueType || "any"}>,`);
       for (const sig of u.signals) proxyMembers.push(`\t${sig.name}: ClientSignal,`);
       for (const m of u.methods.filter((x) => x.exposed)) {
         proxyMembers.push(`\t${m.name}: ${formatLuauMethodSig(proxyType, m, false, true, idx.exportedTypes, referencedTypes)},`);
@@ -776,11 +799,13 @@ export function generateFliteTypes(root, arch) {
       .map((u) => `((self: any, sharedName: "${u.name}") -> ${safeIdent(u.name)}SharedProxy)`)
       .join(" & ");
     const clientUseState = serverUnits
-      .filter((u) => u.states.length > 0)
-      .map(
-        (u) =>
-          `((self: any, target: "${u.name}", field: ${unionType(u.states.map((s) => s.name))}, callback: ((newValue: any, oldValue: any) -> ())?) -> ReactiveState<any>)`
-      )
+      .flatMap((u) => {
+        const targetType = `"${u.name}" | ${safeIdent(u.name)}ServerProxy`;
+        return u.states.map((s) => {
+          const vt = s.valueType || "any";
+          return `((self: any, target: ${targetType}, field: "${s.name}", callback: ((newValue: ${vt}, oldValue: ${vt}) -> ())?) -> ReactiveState<${vt}>)`;
+        });
+      })
       .join(" & ");
 
     const clientExtra = [];

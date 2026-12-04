@@ -234,6 +234,40 @@ function createIntelliSenseProviders(getIndexForUri) {
           }
         }
 
+        // C1. Autocomplete `Flite.perm.|` permission policy helpers
+        const permMatch = linePrefix.match(/\bFlite\.perm\.([A-Za-z0-9_]*)$/);
+        if (permMatch) {
+          const typed = permMatch[1] || "";
+          const replaceRange = new vscode.Range(
+            position.line,
+            position.character - typed.length,
+            position.line,
+            position.character
+          );
+          const permHelpers = [
+            ["allowAll", "allowAll()", "Allow all players to call this method"],
+            ["deny", 'deny("${1:Denied}")', "Deny all calls with an optional reason"],
+            ["team", 'team("${1:TeamName}")', "Allow only players on a specific Team"],
+            ["groupRank", "groupRank(${1:groupId}, ${2:minRank})", "Allow players with >= minimum rank in a Roblox group"],
+            ["userIds", "userIds({ ${1:123456} })", "Allow only specific UserIds (e.g. admins)"],
+            ["custom", "custom(function(ctx)\n\treturn ${1:true}\nend)", "Custom permission predicate (ctx.player, ctx.service, ...)"],
+            ["any", "any(${1:policyA}, ${2:policyB})", "Allow if ANY nested policy passes"],
+            ["all", "all(${1:policyA}, ${2:policyB})", "Allow only if ALL nested policies pass"],
+            ["negate", "negate(${1:policy})", "Invert a permission policy"],
+          ];
+          return permHelpers.map(([name, snippet, desc], i) => {
+            const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Method);
+            item.detail = `Flite.perm.${name}`;
+            item.documentation = new vscode.MarkdownString(desc);
+            item.range = replaceRange;
+            item.insertText = new vscode.SnippetString(snippet);
+            item.filterText = name;
+            item.sortText = `0_${name}`;
+            if (i === 0) item.preselect = true;
+            return item;
+          });
+        }
+
         // C2. Autocomplete valid Flite typeof() strings inside `args = { "|" }` or `returns = { "|" }`
         const argsTypeMatch = linePrefix.match(/\b(?:args|returns)\s*=\s*\{[^}]*["']([^"']*)$/);
         if (argsTypeMatch) {
@@ -269,6 +303,40 @@ function createIntelliSenseProviders(getIndexForUri) {
             item.insertText = t;
             item.filterText = t;
             item.sortText = `${i < builtinTypes.length ? "0" : "1"}_${t}`;
+            if (i === 0) item.preselect = true;
+            return item;
+          });
+        }
+
+        // C3. Autocomplete expose config keys inside `self:expose("name", { | })`
+        const windowStart = Math.max(0, position.line - 10);
+        const exposeCtx = document.getText(new vscode.Range(windowStart, 0, position.line, position.character));
+        if (/:expose\s*\(\s*(?:["'][^"']+["']|\{[^}]*\})\s*,\s*\{[^{}]*$/.test(exposeCtx) && /(?:^|[{,;\s])[A-Za-z0-9_]*$/.test(linePrefix)) {
+          const typedM = linePrefix.match(/([A-Za-z0-9_]*)$/);
+          const typed = typedM ? typedM[1] : "";
+          const replaceRange = new vscode.Range(
+            position.line,
+            position.character - typed.length,
+            position.line,
+            position.character
+          );
+          const exposeKeys = [
+            ["args", 'args = { "${1:number}" },', "Argument typeof() validators or t.* schemas"],
+            ["allow", "allow = Flite.perm.${1:allowAll}(),", "Permission policy controlling who may call this method"],
+            ["rateLimit", "rateLimit = ${1:1},", "Minimum seconds between calls per player"],
+            ["onSpam", "onSpam = function(player)\n\t$0\nend,", "Callback when a player triggers rateLimit"],
+            ["returns", 'returns = { "${1:number}" },', "Optional return-value schema validation"],
+            ["middleware", "middleware = { $0 },", "Per-method middleware functions"],
+            ["contract", "contract = $0,", "Flite.contract schema object"],
+          ];
+          return exposeKeys.map(([key, snippet, desc], i) => {
+            const item = new vscode.CompletionItem(key, vscode.CompletionItemKind.Property);
+            item.detail = "Flite expose config";
+            item.documentation = new vscode.MarkdownString(desc);
+            item.range = replaceRange;
+            item.insertText = new vscode.SnippetString(snippet);
+            item.filterText = key;
+            item.sortText = `0_${key}`;
             if (i === 0) item.preselect = true;
             return item;
           });
@@ -592,7 +660,82 @@ function createIntelliSenseProviders(getIndexForUri) {
     ","
   );
 
-  return [completionProvider, hoverProvider, definitionProvider, signatureProvider];
+  // 5. CodeActionProvider (Ctrl+. Quick Fixes for Flite diagnostics)
+  const codeActionProvider = vscode.languages.registerCodeActionsProvider(
+    selector,
+    {
+      provideCodeActions(document, _range, context) {
+        const actions = [];
+        for (const diag of context.diagnostics) {
+          if (diag.source !== "Flite") continue;
+
+          // Helper to create a single-edit Quick Fix
+          const makeFix = (title, range, newText, preferred = true) => {
+            const action = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
+            const edit = new vscode.WorkspaceEdit();
+            edit.replace(document.uri, range, newText);
+            action.edit = edit;
+            action.diagnostics = [diag];
+            action.isPreferred = preferred;
+            return action;
+          };
+
+          if (diag.code === "flite/invalid-arg-type") {
+            const both = diag.message.match(/did you mean "([^"]+)" or "([^"]+)"\?/);
+            if (both) {
+              actions.push(makeFix(`Replace with "${both[1]}"`, diag.range, `"${both[1]}"`, true));
+              actions.push(makeFix(`Replace with "${both[2]}"`, diag.range, `"${both[2]}"`, false));
+            } else {
+              const one = diag.message.match(/did you mean "([^"]+)"\?/);
+              if (one) actions.push(makeFix(`Replace with "${one[1]}"`, diag.range, `"${one[1]}"`, true));
+            }
+          } else if (diag.code === "flite/unknown-expose-key" || diag.code === "flite/unknown-state") {
+            const m = diag.message.match(/did you mean "([^"]+)"\?/);
+            if (m) actions.push(makeFix(`Replace with "${m[1]}"`, diag.range, m[1], true));
+          } else if (diag.code === "flite/unknown-perm") {
+            const m = diag.message.match(/did you mean "Flite\.perm\.([^"]+)"\?/);
+            if (m) actions.push(makeFix(`Replace with "Flite.perm.${m[1]}"`, diag.range, m[1], true));
+          } else if (diag.code === "flite/unknown-unit") {
+            const roleSwap = diag.message.match(/did you mean self:(useServer|useClient|useShared)\("([^"]+)"\)\?/);
+            if (roleSwap) {
+              const lineText = document.lineAt(diag.range.start.line).text;
+              const callM = lineText.match(/:(useServer|useClient|useShared)\s*\(/);
+              if (callM) {
+                const startCol = callM.index + 1;
+                const callRange = new vscode.Range(
+                  diag.range.start.line,
+                  startCol,
+                  diag.range.start.line,
+                  startCol + callM[1].length
+                );
+                actions.push(makeFix(`Change to self:${roleSwap[1]}("${roleSwap[2]}")`, callRange, roleSwap[1], true));
+              }
+            } else {
+              const sug = diag.message.match(/did you mean "([^"]+)"\?/);
+              if (sug) actions.push(makeFix(`Replace with "${sug[1]}"`, diag.range, sug[1], true));
+            }
+          } else if (diag.code === "flite/legacy-wait") {
+            const word = document.getText(diag.range);
+            actions.push(makeFix(`Replace with task.${word}`, diag.range, `task.${word}`, true));
+          } else if (diag.code === "flite/missing-allow") {
+            const cfgText = document.getText(diag.range);
+            if (cfgText.startsWith("{") && cfgText.endsWith("}")) {
+              const inner = cfgText.slice(1, -1);
+              const isMultiline = inner.includes("\n");
+              const replacement = isMultiline
+                ? `{${inner.replace(/\s*$/, "")}\n\tallow = Flite.perm.allowAll(),\n}`
+                : `{ ${inner.trim()}${inner.trim().endsWith(",") ? "" : ","} allow = Flite.perm.allowAll() }`;
+              actions.push(makeFix("Add allow = Flite.perm.allowAll()", diag.range, replacement, true));
+            }
+          }
+        }
+        return actions;
+      },
+    },
+    { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }
+  );
+
+  return [completionProvider, hoverProvider, definitionProvider, signatureProvider, codeActionProvider];
 }
 
 module.exports = { createIntelliSenseProviders };
