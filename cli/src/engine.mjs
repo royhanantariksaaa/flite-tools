@@ -420,12 +420,59 @@ export function writeArchitecture(root, arch) {
   writeIfChanged(path.join(root, ARCH_FILE), JSON.stringify(arch, null, 2) + "\n");
 }
 
+function hasNestedProjectJson(dir) {
+  if (!fs.existsSync(dir)) return false;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === ".git" || entry.name === "node_modules") continue;
+    if (entry.isFile() && entry.name.endsWith(".project.json")) return true;
+    if (entry.isDirectory() && hasNestedProjectJson(path.join(dir, entry.name))) return true;
+  }
+  return false;
+}
+
+function insertStaticDirSafe(tree, dotTarget, relFolder, root) {
+  const fullDir = path.join(root, relFolder);
+  if (!fs.existsSync(fullDir)) return;
+  if (!fs.statSync(fullDir).isDirectory() || !hasNestedProjectJson(fullDir)) {
+    insertTreePath(tree, dotTarget, relFolder);
+    return;
+  }
+
+  // Expand directory explicitly so Argon/Rojo never recurse into nested `*.project.json` files (e.g. git submodules)
+  const entries = fs.readdirSync(fullDir, { withFileTypes: true });
+  const initFile = entries.find((e) => e.isFile() && /^init(?:\.(?:server|client))?\.luau?$/i.test(e.name));
+  if (initFile) {
+    insertTreePath(tree, dotTarget, toPosix(path.join(relFolder, initFile.name)));
+  } else {
+    // Ensure container folder node exists
+    const segments = dotTarget.split(".").filter(Boolean);
+    let node = tree;
+    for (const seg of segments) {
+      if (!node[seg]) node[seg] = { $className: SERVICE_CLASSES[seg] || "Folder" };
+      node = node[seg];
+    }
+  }
+
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    if (entry.isFile() && entry.name.endsWith(".project.json")) continue;
+    if (initFile && entry.name === initFile.name) continue;
+    const childRel = toPosix(path.join(relFolder, entry.name));
+    if (entry.isDirectory()) {
+      insertStaticDirSafe(tree, `${dotTarget}.${entry.name}`, childRel, root);
+    } else if (/\.(luau|lua)$/i.test(entry.name)) {
+      const baseName = entry.name.replace(/(?:\.(?:server|client))?\.(?:luau|lua)$/i, "");
+      insertTreePath(tree, `${dotTarget}.${baseName}`, childRel);
+    }
+  }
+}
+
 export function compileProjectJson(root, arch) {
   const tree = { $className: "DataModel" };
 
   for (const [dotTarget, relFolder] of Object.entries(arch.staticRoutes || {})) {
     if (fs.existsSync(path.join(root, relFolder))) {
-      insertTreePath(tree, dotTarget, relFolder);
+      insertStaticDirSafe(tree, dotTarget, relFolder, root);
     }
   }
 
