@@ -144,9 +144,10 @@ try {
   // 9. Bundled Tween library + Custom .flite/templates override + Weave UI template
   const kitRoot = path.join(tmp, "kit");
   const kitArch = initProject(kitRoot, "vcs");
-  const kitRes = installStarterLibraries(kitRoot, kitArch, ["Tween"]);
-  assert.equal(kitRes.installed.length, 1);
+  const kitRes = installStarterLibraries(kitRoot, kitArch, ["Tween", "Promise"]);
+  assert.equal(kitRes.installed.length, 2);
   assert.ok(fs.existsSync(path.join(kitRoot, "src/Libraries/Tween.luau")));
+  assert.ok(fs.existsSync(path.join(kitRoot, "src/Libraries/Promise.luau")));
   makeKind(kitRoot, kitArch, "view", "Scoreboard");
   const sbSrc = fs.readFileSync(path.join(kitRoot, "src/Views/ScoreboardView.luau"), "utf8");
   assert.ok(sbSrc.includes("ReplicatedStorage.Libraries.Weave"), "UI template must use Weave");
@@ -188,7 +189,7 @@ try {
   const depPlan = installFliteDependencies(fliteRoot, fliteArch, { dryRun: true });
   assert.deepEqual(depPlan.planned.map((p) => p.id), ["Echo", "Weave", "Flite"]);
   assert.ok(depPlan.planned[0].cmd.endsWith("src/Libraries/Echo"));
-  assert.ok(depPlan.needsManual.some((m) => m.startsWith("Promise")));
+  assert.equal(depPlan.needsManual.length, 0, "all Flite runtime deps including Promise & Tween are now bundled");
   fs.mkdirSync(path.join(fliteRoot, "src/Libraries/Echo"), { recursive: true });
   const depPlan2 = installFliteDependencies(fliteRoot, fliteArch, { dryRun: true });
   assert.ok(!depPlan2.planned.some((p) => p.id === "Echo"), "existing deps must be skipped");

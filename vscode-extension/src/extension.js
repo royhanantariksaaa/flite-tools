@@ -359,8 +359,8 @@ function activate(context) {
     const libItems = [
       {
         label: "Flite Runtime",
-        description: "Echo + Weave + Flite (submodules) + Tween.luau",
-        detail: "Recommended — adds Flite, Weave, Echo and Tween.luau (requires git & network).",
+        description: "Echo + Weave + Flite (submodules) + Tween & Promise",
+        detail: "Recommended — installs 100% of Flite's runtime dependencies automatically (requires git & network).",
         picked: true,
         kind: "flite",
       },
@@ -391,7 +391,7 @@ function activate(context) {
           const res = engine.installFliteDependencies(targetDir, arch, { includeOptional: wantsWeaveKit });
           depNote = res.errors.length
             ? ` Dependency errors: ${res.errors.map((e) => `${e.id}: ${e.message}`).join(" | ")}.`
-            : ` Added ${res.planned.map((p) => p.id).join(", ")} + Tween.luau. Still needed manually: Promise.`;
+            : ` Added ${res.planned.map((p) => p.id).join(", ")} + Tween.luau & Promise.luau — ready to run!`;
         }
       );
     }

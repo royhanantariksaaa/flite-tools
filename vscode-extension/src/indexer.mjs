@@ -273,7 +273,13 @@ export function indexProject(root, arch) {
   const selfMethodAssignRe = /\bself\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*function\s*\(([^)]*)\)(?:\s*:\s*([^\n]+))?/g;
 
   for (const file of files) {
-    if (file.rel.endsWith("FliteTypes.luau") || file.rel.endsWith("Libraries/Tween.luau")) continue;
+    if (
+      file.rel.endsWith("FliteTypes.luau") ||
+      file.rel.endsWith("Libraries/Tween.luau") ||
+      file.rel.endsWith("Libraries/Promise.luau")
+    ) {
+      continue;
+    }
     let rawText = "";
     try {
       rawText = fs.readFileSync(file.full, "utf8");

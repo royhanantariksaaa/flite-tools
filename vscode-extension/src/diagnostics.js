@@ -233,7 +233,7 @@ function collectFliteVars(cleanText) {
 function analyzeDocument(document, idx) {
   const fsPath = document.uri.fsPath;
   if (!fsPath.endsWith(".luau") && !fsPath.endsWith(".lua")) return [];
-  if (/[\\/](Tween|FliteTypes)\.luau$/i.test(fsPath)) return [];
+  if (/[\\/](Tween|Promise|FliteTypes)\.luau$/i.test(fsPath)) return [];
   if (/[\\/]Libraries[\\/](Flite|Weave|Echo|WeaveKit)[\\/]/i.test(fsPath)) return [];
 
   const isClient = /(?:\.client|Client)\.luau?$/i.test(fsPath);

@@ -217,8 +217,12 @@ function cmdDeps(flags) {
   for (const p of res.planned) console.log(`  ${res.dryRun ? "would run" : "added"}  ${p.cmd}`);
   for (const s of res.skipped) console.log(`  skip     ${s.id} (${s.reason}: ${s.rel})`);
   for (const e of res.errors) console.error(`  error    ${e.id}: ${e.message}`);
-  console.log("\nStill needed manually:");
-  for (const m of res.needsManual) console.log(`  - ${m}`);
+  if (res.needsManual.length) {
+    console.log("\nStill needed manually:");
+    for (const m of res.needsManual) console.log(`  - ${m}`);
+  } else if (!res.dryRun && !res.errors.length) {
+    console.log("\nAll Flite runtime dependencies (Echo, Weave, Flite, Tween, Promise) are installed!");
+  }
   if (res.errors.length) process.exit(1);
 }
 

@@ -17,6 +17,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ARCH_FILE = "architecture.json";
 export const STARTER_LIBRARIES = [
   { id: "Tween", file: "Tween.luau", desc: "Fast SoA tween scheduler required by Weave & Flite" },
+  { id: "Promise", file: "Promise.luau", desc: "Lightweight (~7.5 KB) zero-dep Promise required by Flite" },
 ];
 
 export const TEMPLATES = {
@@ -758,16 +759,17 @@ export function installFliteDependencies(root, arch, { dryRun = false, includeOp
       }
     }
   }
-  const needsManual = [
-    "Promise -> ReplicatedStorage.Libraries.Promise (supply your preferred Promise library)",
-  ];
-  if (!dryRun && !fs.existsSync(path.join(root, libRoute, "Tween.luau"))) {
-    installStarterLibraries(root, arch, ["Tween"]);
+  const needsManual = [];
+  if (!dryRun) {
+    const toBundle = [];
+    if (!fs.existsSync(path.join(root, libRoute, "Tween.luau"))) toBundle.push("Tween");
+    if (!fs.existsSync(path.join(root, libRoute, "Promise.luau"))) toBundle.push("Promise");
+    if (toBundle.length) installStarterLibraries(root, arch, toBundle);
   }
   return { planned, skipped, errors, needsManual, dryRun };
 }
 
-export function installStarterLibraries(root, arch, libIds = ["Tween"], { force = false } = {}) {
+export function installStarterLibraries(root, arch, libIds = ["Tween", "Promise"], { force = false } = {}) {
   const bundledDir = getBundledLibrariesDir();
   if (!bundledDir) throw new Error("Bundled starter libraries directory not found.");
   const targetRelDir = getLibrariesDir(root, arch);
