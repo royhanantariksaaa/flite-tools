@@ -274,7 +274,7 @@ try {
     assert.ok(richTypes.includes("export type CoinsServerProxy = {"));
     assert.ok(richTypes.includes("value: ReactiveState<number>"), "state default 0 should infer ReactiveState<number>");
     assert.ok(richTypes.includes('target: "Coins" | CoinsServerProxy, field: "value"'), "useState should accept both unit name and proxy variable");
-    assert.ok(richTypes.includes("update: ((self: CoinsServerProxy, amount: number, cancelToken: any?) -> Promise<any>) & ((amount: number, cancelToken: any?) -> Promise<any>)"));
+    assert.ok(richTypes.includes("update: ((self: CoinsServerProxy, amount: number, cancelToken: any?) -> Promise<number>) & ((amount: number, cancelToken: any?) -> Promise<number>)"));
     assert.ok(richTypes.includes("export type ShopServerProxy = {"));
     assert.ok(!richTypes.match(/export type ShopServerProxy = \{[^}]*secretGrant/), "non-exposed server method must NOT appear on Client ShopServerProxy");
     assert.ok(richTypes.match(/export type ShopServerUnit = \{[^}]*secretGrant/), "non-exposed server method MUST appear on Server ShopServerUnit");

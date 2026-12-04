@@ -269,8 +269,8 @@ export function indexProject(root, arch) {
   const fliteStateRe = /:use(MapState|ValueState|ChannelState|ComputedState|GlobalValue)\s*\(/g;
   const fliteSignalRe = /:use(Signal|UnreliableSignal|GlobalSignal)\s*\(\s*["']([^"']+)["']/g;
   const fliteExposeRe = /:expose\s*\(/g;
-  const selfMethodDeclRe = /\bfunction\s+self\s*([:.])\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)/g;
-  const selfMethodAssignRe = /\bself\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*function\s*\(([^)]*)\)/g;
+  const selfMethodDeclRe = /\bfunction\s+self\s*([:.])\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*:\s*([^\n]+))?/g;
+  const selfMethodAssignRe = /\bself\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*function\s*\(([^)]*)\)(?:\s*:\s*([^\n]+))?/g;
 
   for (const file of files) {
     if (file.rel.endsWith("FliteTypes.luau") || file.rel.endsWith("Libraries/Tween.luau")) continue;
@@ -337,7 +337,7 @@ export function indexProject(root, arch) {
         signals.push({ name: sigm[2], kind: sigm[1], line: lineOfIndex(text, unit.index + sigm.index) });
       }
 
-      // 2c. Methods declared on `self` (`function self:foo(a: string)` / `self.foo = function(self, a: string)`)
+      // 2c. Methods declared on `self` (`function self:foo(a: string): number`)
       selfMethodDeclRe.lastIndex = 0;
       let dm;
       while ((dm = selfMethodDeclRe.exec(body)) !== null) {
@@ -345,12 +345,14 @@ export function indexProject(root, arch) {
         const methodName = dm[2];
         const rawParams = parseLuauParamList(dm[3]);
         const cleaned = stripLeadingSelfAndPlayer(rawParams, sep === ".", false);
+        const returnType = dm[4] ? dm[4].trim() : null;
         const absLine = lineOfIndex(text, unit.index + dm.index);
         methodMap.set(methodName, {
           name: methodName,
           args: cleaned.map((p) => p.type),
           paramNames: cleaned.map((p) => p.name),
           serverArgs: cleaned.map((p) => p.type),
+          returnType,
           exposed: false,
           hasAllow: false,
           line: absLine,
@@ -362,12 +364,14 @@ export function indexProject(root, arch) {
         const methodName = dm[1];
         const rawParams = parseLuauParamList(dm[2]);
         const cleaned = stripLeadingSelfAndPlayer(rawParams, true, false);
+        const returnType = dm[3] ? dm[3].trim() : null;
         const absLine = lineOfIndex(text, unit.index + dm.index);
         methodMap.set(methodName, {
           name: methodName,
           args: cleaned.map((p) => p.type),
           paramNames: cleaned.map((p) => p.name),
           serverArgs: cleaned.map((p) => p.type),
+          returnType,
           exposed: false,
           hasAllow: false,
           line: absLine,
@@ -398,8 +402,10 @@ export function indexProject(root, arch) {
         if (!names.length) continue;
 
         let configArgs = null;
+        let configReturns = null;
         let hasAllow = false;
         let fnParams = null;
+        let fnReturnType = null;
 
         for (let k = 1; k < callArgs.length; k++) {
           const argStr = callArgs[k];
@@ -414,11 +420,25 @@ export function indexProject(root, arch) {
                 configArgs = tokens.map(parseValidatorArg);
               }
             }
+            const retKeyMatch = argStr.match(/\breturns\s*=\s*\{/);
+            if (retKeyMatch) {
+              const braceIdx = argStr.indexOf("{", retKeyMatch.index);
+              const { block: retBlock } = extractBalanced(argStr, braceIdx, "{", "}");
+              if (retBlock) {
+                const tokens = splitTopLevel(retBlock.slice(1, -1), ",");
+                const parsedRets = tokens.map(parseValidatorArg);
+                if (parsedRets.length === 1) configReturns = parsedRets[0];
+                else if (parsedRets.length > 1) configReturns = parsedRets.join(", ");
+              }
+            }
           } else if (/^function\s*\(/.test(argStr)) {
             const pOpen = argStr.indexOf("(");
-            const { block: pBlock } = extractBalanced(argStr, pOpen, "(", ")");
+            const { block: pBlock, endIdx: pEnd } = extractBalanced(argStr, pOpen, "(", ")");
             if (pBlock) {
               fnParams = parseLuauParamList(pBlock.slice(1, -1));
+              const afterParen = argStr.slice(pEnd + 1);
+              const retM = afterParen.match(/^\s*:\s*([^\n]+)/);
+              if (retM) fnReturnType = retM[1].trim();
             }
           }
         }
@@ -457,6 +477,7 @@ export function indexProject(root, arch) {
             args: finalClientArgs,
             paramNames,
             serverArgs: finalServerArgs,
+            returnType: configReturns || fnReturnType || existing?.returnType || null,
             exposed: true,
             hasAllow,
             line: absLine,
@@ -594,6 +615,7 @@ function collectReferencedExportedTypes(fliteUnits, exportedTypes) {
     for (const meth of unit.methods) {
       for (const a of meth.args || []) enqueueFromTypeStr(a);
       for (const a of meth.serverArgs || []) enqueueFromTypeStr(a);
+      if (meth.returnType) enqueueFromTypeStr(meth.returnType);
     }
   }
 
@@ -610,16 +632,30 @@ function collectReferencedExportedTypes(fliteUnits, exportedTypes) {
   return needed;
 }
 
+function formatLuauReturnType(rawRet, isRemotePromise, allowedMap) {
+  if (!rawRet) return isRemotePromise ? "Promise<any>" : "any";
+  const trimmed = rawRet.trim();
+  if (trimmed === "()" || trimmed === "nil") {
+    return isRemotePromise ? "Promise<nil>" : "()";
+  }
+  const inner = trimmed.startsWith("(") && trimmed.endsWith(")") ? trimmed.slice(1, -1).trim() : trimmed;
+  const parts = splitTopLevel(inner, ",").map((p) => sanitizeLuauType(p, allowedMap));
+  if (!parts.length) return isRemotePromise ? "Promise<any>" : "any";
+  if (isRemotePromise) return `Promise<${parts.join(", ")}>`;
+  return parts.length === 1 ? parts[0] : `(${parts.join(", ")})`;
+}
+
 function formatLuauMethodSig(ownerType, meth, forServer, isRemotePromise, exportedTypes, allowedCustom) {
   const rawArgs = forServer && meth.serverArgs ? meth.serverArgs : meth.args || [];
   const names = meth.paramNames || [];
-  const ret = isRemotePromise ? "Promise<any>" : "any";
+  const allowedMap = allowedCustom ? new Map([...exportedTypes].filter(([k]) => allowedCustom.has(k))) : exportedTypes;
+  const ret = formatLuauReturnType(meth.returnType, isRemotePromise, allowedMap);
   const hasVararg = rawArgs.some((_, i) => names[i] === "...");
   const params = rawArgs.map((t, i) => {
     const rawName = names[i] && (!forServer || meth.args === meth.serverArgs) ? names[i] : `arg${i + 1}`;
     if (rawName === "...") return "...any";
     const safeName = /^[A-Za-z_][A-Za-z0-9_]*$/.test(rawName) ? rawName : `arg${i + 1}`;
-    const resolvedType = sanitizeLuauType(t, allowedCustom ? new Map([...exportedTypes].filter(([k]) => allowedCustom.has(k))) : exportedTypes);
+    const resolvedType = sanitizeLuauType(t, allowedMap);
     return `${safeName}: ${resolvedType}`;
   });
   if (isRemotePromise && !hasVararg) {
@@ -753,8 +789,15 @@ export function generateFliteTypes(root, arch) {
 
       const unitType = `${id}ServerUnit`;
       const unitMembers = [];
-      for (const st of u.states) unitMembers.push(`\t${st.name}: any,`);
-      for (const sig of u.signals) unitMembers.push(`\t${sig.name}: any,`);
+      for (const st of u.states) {
+        const vt = st.valueType || "any";
+        const fliteStateType =
+          st.kind === "GlobalValue" ? `Flite.GlobalValueState<${vt}>` : `Flite.${st.kind}<${vt}>`;
+        unitMembers.push(`\t${st.name}: ${hasFliteLib ? fliteStateType : "any"},`);
+      }
+      for (const sig of u.signals) {
+        unitMembers.push(`\t${sig.name}: ${hasFliteLib ? "Flite.Signal" : "any"},`);
+      }
       for (const m of u.methods) {
         unitMembers.push(`\t${m.name}: ${formatLuauMethodSig(unitType, m, true, false, idx.exportedTypes, referencedTypes)},`);
       }

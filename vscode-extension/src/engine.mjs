@@ -35,7 +35,7 @@ return Flite.server("{{Name}}", function(self: FliteTypes.Server)
 \tself:expose("update", {
 \t\targs = { "number" },
 \t\tallow = Flite.perm.allowAll(),
-\t}, function(_self, player, amount: number)
+\t}, function(_self, player, amount: number): number
 \t\tvalue:set(player, amount)
 \t\treturn value:get(player)
 \tend)
