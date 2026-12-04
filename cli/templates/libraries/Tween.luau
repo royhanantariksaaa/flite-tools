@@ -2,8 +2,18 @@
 --!optimize 2
 --!strict
 --[=[
-	Tween.luau — Fast SoA Tween Scheduler (O(1) swap-remove, zero per-frame pcall)
-	Supports Roblox Instances, plain tables, and UI.luau reactive State objects.
+	Tween.luau — Native-C Buffer-Backed SoA Tween Scheduler
+	- Single contiguous stride-32 `buffer` for all numeric/boolean per-tween state
+	  (replaces 9 separate Luau heap arrays; 1x `buffer.copy` on swap-remove; 0 GC scanning):
+	    +0  f64 : startTime
+	    +8  f32 : delay
+	    +12 f32 : duration
+	    +16 u32 : id
+	    +20 i16 : repeatCount (-1..32767)
+	    +22 u16 : currentRepeat
+	    +24 u32 : packed flags -> bits 0..1 (0x03) targetKind | bit 2 (0x04) reverses | bit 3 (0x08) isReversing
+	- Zero-table `table.create` parallel object arrays for Instance/goal references.
+	- Pooled runner coroutine for callbacks & markers.
 ]=]
 
 local RunService = game:GetService("RunService")
@@ -19,30 +29,71 @@ export type TweenHandle = {
 
 local Tween = {}
 
--- Parallel Structure-of-Arrays (SoA) storage
+local STRIDE = 32
+local INITIAL_CAP = 32
+
+-- Buffer field byte offsets within each 32-byte stride
+local OFF_START_TIME = 0   -- f64
+local OFF_DELAY = 8        -- f32
+local OFF_DURATION = 12    -- f32
+local OFF_ID = 16          -- u32
+local OFF_REPEAT = 20      -- i16
+local OFF_CUR_REPEAT = 22  -- u16
+local OFF_FLAGS = 24       -- u32
+
+local KIND_MASK = 0x03
+local FLAG_REVERSES = 0x04
+local FLAG_IS_REVERSING = 0x08
+
 local count = 0
 local nextId = 1
 local idToIndex: { [number]: number } = {}
 
-local ids: { number } = {}
-local targets: { any } = {}
-local targetKinds: { number } = {} -- 1 = Instance, 2 = UI.State, 3 = table
-local startTimes: { number } = {}
-local delays: { number } = {}
-local durations: { number } = {}
-local easingStyles: { Enum.EasingStyle } = {}
-local easingDirs: { Enum.EasingDirection } = {}
-local goalsList: { { [string]: any } } = {}
-local startValuesList: { { [string]: any } } = {}
-local callbacks: { any } = {}
-local markersList: { any } = {}
-local markersFiredList: { any } = {}
-local repeatCounts: { number } = {}
-local reversesList: { boolean } = {}
-local currentRepeats: { number } = {}
-local isReversingList: { boolean } = {}
+local numCap = INITIAL_CAP
+local numBuf: buffer = buffer.create(INITIAL_CAP * STRIDE)
+
+-- Reference arrays (only GC-scanned fields)
+local targets: { any } = table.create(INITIAL_CAP)
+local easingStyles: { Enum.EasingStyle } = table.create(INITIAL_CAP)
+local easingDirs: { Enum.EasingDirection } = table.create(INITIAL_CAP)
+local goalsList: { { [string]: any } } = table.create(INITIAL_CAP)
+local startValuesList: { { [string]: any } } = table.create(INITIAL_CAP)
+local callbacks: { any } = table.create(INITIAL_CAP)
+local markersList: { any } = table.create(INITIAL_CAP)
+local markersFiredList: { any } = table.create(INITIAL_CAP)
 
 local heartbeatConn: RBXScriptConnection? = nil
+
+local freeThread: thread? = nil
+local function callPooled(fn: () -> ())
+	local acquired = freeThread
+	freeThread = nil
+	fn()
+	freeThread = acquired
+end
+local function threadRunner()
+	while true do
+		callPooled(coroutine.yield())
+	end
+end
+local function spawnPooled(fn: () -> ())
+	if freeThread == nil then
+		freeThread = coroutine.create(threadRunner)
+		coroutine.resume(freeThread :: thread)
+	end
+	task.spawn(freeThread :: thread, fn)
+end
+
+local function growBufferIfNeeded(neededCount: number)
+	if neededCount <= numCap then
+		return
+	end
+	local newCap = numCap * 2
+	local newBuf = buffer.create(newCap * STRIDE)
+	buffer.copy(newBuf, 0, numBuf, 0, numCap * STRIDE)
+	numBuf = newBuf
+	numCap = newCap
+end
 
 local function lerp(a: any, b: any, t: number): any
 	local ty = typeof(a)
@@ -84,21 +135,20 @@ local function sampleKeyframes(kf: Keyframes, t: number, startVal: any): any
 	return lerp(p1Val, p2.Value, (t - p1Time) / (p2.Time - p1Time))
 end
 
--- O(1) swap-remove across all parallel arrays
+-- O(1) swap-remove: 1x 32-byte buffer.copy + reference swap
 local function removeAt(i: number)
-	local removedId = ids[i]
+	local dstOff = (i - 1) * STRIDE
+	local removedId = buffer.readu32(numBuf, dstOff + OFF_ID)
 	idToIndex[removedId] = nil
 
 	local last = count
 	if i ~= last then
-		local movedId = ids[last]
-		ids[i] = movedId
+		local srcOff = (last - 1) * STRIDE
+		local movedId = buffer.readu32(numBuf, srcOff + OFF_ID)
 		idToIndex[movedId] = i
+		buffer.copy(numBuf, dstOff, numBuf, srcOff, STRIDE)
+
 		targets[i] = targets[last]
-		targetKinds[i] = targetKinds[last]
-		startTimes[i] = startTimes[last]
-		delays[i] = delays[last]
-		durations[i] = durations[last]
 		easingStyles[i] = easingStyles[last]
 		easingDirs[i] = easingDirs[last]
 		goalsList[i] = goalsList[last]
@@ -106,18 +156,9 @@ local function removeAt(i: number)
 		callbacks[i] = callbacks[last]
 		markersList[i] = markersList[last]
 		markersFiredList[i] = markersFiredList[last]
-		repeatCounts[i] = repeatCounts[last]
-		reversesList[i] = reversesList[last]
-		currentRepeats[i] = currentRepeats[last]
-		isReversingList[i] = isReversingList[last]
 	end
 
-	ids[last] = nil :: any
 	targets[last] = nil
-	targetKinds[last] = nil :: any
-	startTimes[last] = nil :: any
-	delays[last] = nil :: any
-	durations[last] = nil :: any
 	easingStyles[last] = nil :: any
 	easingDirs[last] = nil :: any
 	goalsList[last] = nil :: any
@@ -125,19 +166,18 @@ local function removeAt(i: number)
 	callbacks[last] = nil
 	markersList[last] = nil
 	markersFiredList[last] = nil
-	repeatCounts[last] = nil :: any
-	reversesList[last] = nil :: any
-	currentRepeats[last] = nil :: any
-	isReversingList[last] = nil :: any
 	count = last - 1
 end
 
 local function step()
 	local now = os.clock()
 	local i = count
+	local buf = numBuf
 	while i >= 1 do
+		local off = (i - 1) * STRIDE
 		local target = targets[i]
-		local kind = targetKinds[i]
+		local flags = buffer.readu32(buf, off + OFF_FLAGS)
+		local kind = bit32.band(flags, KIND_MASK)
 
 		if kind == 1 and target.Parent == nil then
 			removeAt(i)
@@ -145,17 +185,17 @@ local function step()
 			continue
 		end
 
-		local elapsedSinceStart = now - startTimes[i]
-		local delay = delays[i]
+		local elapsedSinceStart = now - buffer.readf64(buf, off + OFF_START_TIME)
+		local delay = buffer.readf32(buf, off + OFF_DELAY)
 		if elapsedSinceStart < delay then
 			i -= 1
 			continue
 		end
 
-		local duration = durations[i]
+		local duration = buffer.readf32(buf, off + OFF_DURATION)
 		local elapsed = elapsedSinceStart - delay
 		local alpha = if duration > 0 then math.clamp(elapsed / duration, 0, 1) else 1
-		local isRev = isReversingList[i]
+		local isRev = bit32.btest(flags, FLAG_IS_REVERSING)
 		local effectiveAlpha = if isRev then (1 - alpha) else alpha
 		local curved = TweenService:GetValue(effectiveAlpha, easingStyles[i], easingDirs[i])
 
@@ -178,24 +218,24 @@ local function step()
 		end
 
 		local markers = markersList[i]
-		if markers and not isRev and currentRepeats[i] == 0 then
+		local curRep = buffer.readu16(buf, off + OFF_CUR_REPEAT)
+		if markers and not isRev and curRep == 0 then
 			local fired = markersFiredList[i]
 			for tMark, cb in pairs(markers) do
 				if not fired[tMark] and elapsed >= tMark then
 					fired[tMark] = true
-					task.spawn(cb)
+					spawnPooled(cb)
 				end
 			end
 		end
 
 		if alpha >= 1 then
-			local rep = repeatCounts[i]
-			local curRep = currentRepeats[i]
+			local rep = buffer.readi16(buf, off + OFF_REPEAT)
 			if rep == -1 or curRep < rep then
-				startTimes[i] = now
-				currentRepeats[i] = curRep + 1
-				if reversesList[i] then
-					isReversingList[i] = not isRev
+				buffer.writef64(buf, off + OFF_START_TIME, now)
+				buffer.writeu16(buf, off + OFF_CUR_REPEAT, curRep + 1)
+				if bit32.btest(flags, FLAG_REVERSES) then
+					buffer.writeu32(buf, off + OFF_FLAGS, bit32.bxor(flags, FLAG_IS_REVERSING))
 				elseif markersFiredList[i] then
 					table.clear(markersFiredList[i])
 				end
@@ -205,14 +245,14 @@ local function step()
 					for tMark, cb in pairs(markers) do
 						if not fired[tMark] and tMark <= duration + 0.01 then
 							fired[tMark] = true
-							task.spawn(cb)
+							spawnPooled(cb)
 						end
 					end
 				end
 				local cb = callbacks[i]
 				removeAt(i)
 				if cb then
-					task.spawn(cb)
+					spawnPooled(cb)
 				end
 			end
 		end
@@ -282,14 +322,22 @@ function Tween.to(target: any, info: TweenInfo, goals: { [string]: any }, onComp
 	nextId += 1
 	count += 1
 	local idx = count
+	growBufferIfNeeded(idx)
+
+	local off = (idx - 1) * STRIDE
+	local buf = numBuf
+	local flags = if info.Reverses then bit32.bor(kind, FLAG_REVERSES) else kind
+
+	buffer.writef64(buf, off + OFF_START_TIME, os.clock())
+	buffer.writef32(buf, off + OFF_DELAY, info.DelayTime)
+	buffer.writef32(buf, off + OFF_DURATION, info.Time)
+	buffer.writeu32(buf, off + OFF_ID, id)
+	buffer.writei16(buf, off + OFF_REPEAT, info.RepeatCount)
+	buffer.writeu16(buf, off + OFF_CUR_REPEAT, 0)
+	buffer.writeu32(buf, off + OFF_FLAGS, flags)
 
 	idToIndex[id] = idx
-	ids[idx] = id
 	targets[idx] = target
-	targetKinds[idx] = kind
-	startTimes[idx] = os.clock()
-	delays[idx] = info.DelayTime
-	durations[idx] = info.Time
 	easingStyles[idx] = info.EasingStyle
 	easingDirs[idx] = info.EasingDirection
 	goalsList[idx] = normalizedGoals
@@ -297,10 +345,6 @@ function Tween.to(target: any, info: TweenInfo, goals: { [string]: any }, onComp
 	callbacks[idx] = onComplete or false
 	markersList[idx] = false
 	markersFiredList[idx] = false
-	repeatCounts[idx] = info.RepeatCount
-	reversesList[idx] = info.Reverses
-	currentRepeats[idx] = 0
-	isReversingList[idx] = false
 
 	if not heartbeatConn then
 		heartbeatConn = RunService.Heartbeat:Connect(step)
