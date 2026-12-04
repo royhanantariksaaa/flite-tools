@@ -374,27 +374,7 @@ local function drainMeta(self: any, meta: { [number]: any }?, tail: number)
 		if obj ~= nil then
 			self[i] = nil
 			local tag = if meta ~= nil then meta[i] else nil
-			if tag == nil then
-				local ty = type(obj)
-				if ty == "function" then
-					obj()
-				elseif ty == "userdata" then
-					local rbxType = typeof(obj)
-					if rbxType == "RBXScriptConnection" then
-						obj:Disconnect()
-					elseif rbxType == "Instance" then
-						obj:Destroy()
-					end
-				elseif ty == "table" then
-					cleanupTable(obj)
-				elseif ty == "thread" and obj ~= coroutine.running() then
-					pcall(task.cancel, obj)
-				end
-			elseif tag == RENDER_STEP_MARKER then
-				RunService:UnbindFromRenderStep(obj)
-			else
-				obj[tag](obj)
-			end
+			cleanupWithTag(obj, tag)
 		end
 	end
 end
