@@ -29,6 +29,7 @@ local STATUS_CANCELLED = 0x03
 local FLAG_MULTI = 0x04
 local FLAG_INLINE_WAIT = 0x08
 local FLAG_INLINE_CANCEL = 0x10
+local FLAG_CANCEL_THREAD = 0x20
 
 -- Continuation modes stored in stride-4 handler array
 local MODE_THEN = 0x01
@@ -149,19 +150,13 @@ local function runContinuation(child: any, onResolved: any, onRejected: any, mod
 		return
 	end
 
-	-- MODE_THEN
+	-- MODE_THEN (0 table.pack allocations via tail-call forwardPcall)
 	if status == STATUS_RESOLVED then
 		if type(onResolved) == "function" then
-			local res
 			if isMulti then
-				res = table.pack(pcall(onResolved, table.unpack(val, 1, val.n)))
+				forwardPcall(child, pcall(onResolved, table.unpack(val, 1, val.n)))
 			else
-				res = table.pack(pcall(onResolved, val))
-			end
-			if res[1] then
-				resolveNode(child, table.unpack(res, 2, res.n))
-			else
-				rejectNode(child, res[2])
+				forwardPcall(child, pcall(onResolved, val))
 			end
 		elseif isMulti then
 			resolveNode(child, table.unpack(val, 1, val.n))
@@ -170,16 +165,10 @@ local function runContinuation(child: any, onResolved: any, onRejected: any, mod
 		end
 	elseif status == STATUS_REJECTED then
 		if type(onRejected) == "function" then
-			local res
 			if isMulti then
-				res = table.pack(pcall(onRejected, table.unpack(val, 1, val.n)))
+				forwardPcall(child, pcall(onRejected, table.unpack(val, 1, val.n)))
 			else
-				res = table.pack(pcall(onRejected, val))
-			end
-			if res[1] then
-				resolveNode(child, table.unpack(res, 2, res.n))
-			else
-				rejectNode(child, res[2])
+				forwardPcall(child, pcall(onRejected, val))
 			end
 		elseif isMulti then
 			rejectNode(child, table.unpack(val, 1, val.n))
@@ -192,6 +181,31 @@ local function runContinuation(child: any, onResolved: any, onRejected: any, mod
 end
 
 local function wakeThread(co: thread, self: any)
+
+local function forwardPcall(child: any, ok: boolean, ...)
+	if ok then
+		resolveNode(child, ...)
+	else
+		rejectNode(child, ...)
+	end
+end
+
+local function unwrapAwait(ok: boolean, ...)
+	if not ok then
+		error((...), 3)
+	end
+	return ...
+end
+
+local function resolveDelay(self: any, startTime: number)
+	resolveNode(self, os.clock() - startTime)
+end
+
+local function onTimeoutFired(self: any, child: any, rejectionValue: any)
+	-- Reject child BEFORE cancelling self so self:cancel() cannot overwrite child's status with Cancelled
+	rejectNode(child, if rejectionValue ~= nil then rejectionValue else "TimedOut")
+	self:cancel()
+end
 	local flags = self[F_FLAGS]
 	local status = bit32.band(flags, STATUS_MASK)
 	local isMulti = bit32.band(flags, FLAG_MULTI) ~= 0
@@ -375,23 +389,13 @@ local function runExecutor(self: any, executor: any, resolve: any, reject: any, 
 end
 
 local function runTry0(self: any, fn: any)
-	local res = table.pack(pcall(fn))
 	self[F_THREAD] = nil
-	if res[1] then
-		resolveNode(self, table.unpack(res, 2, res.n))
-	else
-		rejectNode(self, res[2])
-	end
+	forwardPcall(self, pcall(fn))
 end
 
 local function runTryArgs(self: any, fn: any, args: any)
-	local res = table.pack(pcall(fn, table.unpack(args, 1, args.n)))
 	self[F_THREAD] = nil
-	if res[1] then
-		resolveNode(self, table.unpack(res, 2, res.n))
-	else
-		rejectNode(self, res[2])
-	end
+	forwardPcall(self, pcall(fn, table.unpack(args, 1, args.n)))
 end
 
 -- === STATIC CONSTRUCTORS ===
@@ -487,13 +491,9 @@ end
 function Promise.delay(seconds: number): any
 	local self = createNode(STATUS_STARTED, nil)
 	local startTime = os.clock()
-	local timer = task.delay(seconds, function()
-		resolveNode(self, os.clock() - startTime)
-	end)
-	self[F_FLAGS] = bit32.bor(STATUS_STARTED, FLAG_INLINE_CANCEL)
-	self[F_CANCEL] = function()
-		pcall(task.cancel, timer)
-	end
+	local timer = task.delay(seconds, resolveDelay, self, startTime)
+	self[F_FLAGS] = bit32.bor(STATUS_STARTED, FLAG_CANCEL_THREAD)
+	self[F_CANCEL] = timer
 	return self
 end
 
@@ -581,7 +581,9 @@ function Promise:cancel()
 	local cancelData = self[F_CANCEL]
 	self[F_CANCEL] = nil
 	if cancelData ~= nil then
-		if bit32.band(flags, FLAG_INLINE_CANCEL) ~= 0 then
+		if bit32.band(flags, FLAG_CANCEL_THREAD) ~= 0 then
+			pcall(task.cancel, cancelData)
+		elseif bit32.band(flags, FLAG_INLINE_CANCEL) ~= 0 then
 			pcall(cancelData)
 		else
 			for _, hook in cancelData do
@@ -653,15 +655,9 @@ function Promise:timeout(seconds: number, rejectionValue: any?): any
 		return self
 	end
 	local child = createNode(STATUS_STARTED, self)
-	local timer = task.delay(seconds, function()
-		-- Reject child BEFORE cancelling self so self:cancel() cannot overwrite child's status with Cancelled
-		rejectNode(child, if rejectionValue ~= nil then rejectionValue else "TimedOut")
-		self:cancel()
-	end)
-	child[F_FLAGS] = bit32.bor(STATUS_STARTED, FLAG_INLINE_CANCEL)
-	child[F_CANCEL] = function()
-		pcall(task.cancel, timer)
-	end
+	local timer = task.delay(seconds, onTimeoutFired, self, child, rejectionValue)
+	child[F_FLAGS] = bit32.bor(STATUS_STARTED, FLAG_CANCEL_THREAD)
+	child[F_CANCEL] = timer
 	attachContinuation(self, child, function(...)
 		pcall(task.cancel, timer)
 		return ...
@@ -707,11 +703,7 @@ function Promise:await(): (boolean, ...any)
 end
 
 function Promise:expect(): ...any
-	local results = table.pack(self:await())
-	if not results[1] then
-		error(results[2], 2)
-	end
-	return table.unpack(results, 2, results.n)
+	return unwrapAwait(self:await())
 end
 
 return Promise

@@ -43,6 +43,30 @@ local OFF_FLAGS = 24       -- u32
 
 local KIND_MASK = 0x03
 local FLAG_REVERSES = 0x04
+
+-- Pre-classified per-property lerp dispatch tags (0 typeof() calls per frame in step())
+local LERP_SNAP = 0
+local LERP_NUM = 1
+local LERP_METHOD = 2
+local LERP_UDIM = 3
+local LERP_KEYFRAMES = 4
+
+local function classifyLerp(a: any, b: any): number
+	if type(b) == "table" and b._isKeyframes then
+		return LERP_KEYFRAMES
+	end
+	local ta = typeof(a)
+	if ta == "number" and typeof(b) == "number" then
+		return LERP_NUM
+	end
+	if ta == "UDim" and typeof(b) == "UDim" then
+		return LERP_UDIM
+	end
+	if ta == "Vector3" or ta == "Vector2" or ta == "CFrame" or ta == "Color3" or ta == "UDim2" then
+		return LERP_METHOD
+	end
+	return LERP_SNAP
+end
 local FLAG_IS_REVERSING = 0x08
 
 local count = 0
@@ -206,20 +230,43 @@ local function step()
 		local effectiveAlpha = if isRev then (1 - alpha) else alpha
 		local curved = TweenService:GetValue(effectiveAlpha, easingStyles[i], easingDirs[i])
 
-		local starts = startValuesList[i]
+		-- Flat stride-4 prop array: [key, startVal, goalVal, lerpTag, ...] (0 pairs(), 0 typeof() per frame)
+		local props = startValuesList[i]
 
 		if kind == 2 then
-			local goal = goals.value
-			local val = if type(goal) == "table" and goal._isKeyframes
-				then sampleKeyframes(goal, curved, starts.value)
-				else lerp(starts.value, goal, curved)
+			local a = props[2]
+			local b = props[3]
+			local tag = props[4]
+			local val: any
+			if tag == LERP_NUM then
+				val = a + (b - a) * curved
+			elseif tag == LERP_METHOD then
+				val = a:Lerp(b, curved)
+			elseif tag == LERP_UDIM then
+				val = UDim.new(a.Scale + (b.Scale - a.Scale) * curved, math.round(a.Offset + (b.Offset - a.Offset) * curved))
+			elseif tag == LERP_KEYFRAMES then
+				val = sampleKeyframes(b, curved, a)
+			else
+				val = if curved >= 0.5 then b else a
+			end
 			target.set(val)
 		else
-			for k, goal in pairs(goals) do
-				local val = if type(goal) == "table" and goal._isKeyframes
-					then sampleKeyframes(goal, curved, starts[k])
-					else lerp(starts[k], goal, curved)
-				target[k] = val
+			for p = 1, #props, 4 do
+				local k = props[p]
+				local a = props[p + 1]
+				local b = props[p + 2]
+				local tag = props[p + 3]
+				if tag == LERP_NUM then
+					target[k] = a + (b - a) * curved
+				elseif tag == LERP_METHOD then
+					target[k] = a:Lerp(b, curved)
+				elseif tag == LERP_UDIM then
+					target[k] = UDim.new(a.Scale + (b.Scale - a.Scale) * curved, math.round(a.Offset + (b.Offset - a.Offset) * curved))
+				elseif tag == LERP_KEYFRAMES then
+					target[k] = sampleKeyframes(b, curved, a)
+				else
+					target[k] = if curved >= 0.5 then b else a
+				end
 			end
 		end
 
@@ -304,26 +351,41 @@ end
 function Tween.to(target: any, info: TweenInfo, goals: { [string]: any }, onComplete: (() -> ())?): TweenHandle
 	local kind: number
 	local normalizedGoals: { [string]: any }
-	local startVals: { [string]: any } = {}
+	local flatProps: { any } = {}
+	local pIdx = 0
 
 	if typeof(target) == "Instance" then
 		kind = 1
 		normalizedGoals = goals
-		for k in pairs(goals) do
+		for k, goalVal in pairs(goals) do
 			local v = (target :: any)[k]
-			startVals[k] = if v ~= nil then v else 0
+			local startVal = if v ~= nil then v else 0
+			flatProps[pIdx + 1] = k
+			flatProps[pIdx + 2] = startVal
+			flatProps[pIdx + 3] = goalVal
+			flatProps[pIdx + 4] = classifyLerp(startVal, goalVal)
+			pIdx += 4
 		end
 	elseif type(target) == "table" and target._isState and type(target.set) == "function" then
 		kind = 2
 		local goalVal = if goals.value ~= nil then goals.value else goals.Value
 		normalizedGoals = { value = goalVal }
-		startVals.value = target.peek()
+		local startVal = target.peek()
+		flatProps[1] = "value"
+		flatProps[2] = startVal
+		flatProps[3] = goalVal
+		flatProps[4] = classifyLerp(startVal, goalVal)
 	else
 		kind = 3
 		normalizedGoals = goals
-		for k in pairs(goals) do
+		for k, goalVal in pairs(goals) do
 			local v = target[k]
-			startVals[k] = if v ~= nil then v else 0
+			local startVal = if v ~= nil then v else 0
+			flatProps[pIdx + 1] = k
+			flatProps[pIdx + 2] = startVal
+			flatProps[pIdx + 3] = goalVal
+			flatProps[pIdx + 4] = classifyLerp(startVal, goalVal)
+			pIdx += 4
 		end
 	end
 
@@ -369,7 +431,7 @@ function Tween.to(target: any, info: TweenInfo, goals: { [string]: any }, onComp
 	easingStyles[idx] = info.EasingStyle
 	easingDirs[idx] = info.EasingDirection
 	goalsList[idx] = normalizedGoals
-	startValuesList[idx] = startVals
+	startValuesList[idx] = flatProps
 	callbacks[idx] = onComplete or false
 	markersList[idx] = false
 	markersFiredList[idx] = false
