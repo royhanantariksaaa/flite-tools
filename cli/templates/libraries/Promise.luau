@@ -515,6 +515,11 @@ function Promise.all(promises: { any }): any
 		end
 	end
 
+	local cancelAll: (() -> ())? = nil
+	local function onAnyRejected(err)
+		rejectNode(self, err)
+	end
+
 	for i = 1, total do
 		local item = promises[i]
 		if not isPromise(item) then
@@ -528,19 +533,21 @@ function Promise.all(promises: { any }): any
 				self:cancel()
 				return self
 			end
-			item:andThen(function(val)
+			if cancelAll == nil then
+				cancelAll = function()
+					self:cancel()
+				end
+			end
+			local branch = item:andThen(function(val)
 				results[i] = val
 				remaining -= 1
 				if remaining == 0 then
 					resolveNode(self, results)
 				end
-			end, function(err)
-				rejectNode(self, err)
-			end):finally(function(status)
-				if status == "Cancelled" then
-					self:cancel()
-				end
-			end)
+			end, onAnyRejected)
+			-- Reuse branch's inline cancel hook directly (0 extra :finally child Promise)
+			branch[F_FLAGS] = bit32.bor(branch[F_FLAGS], FLAG_INLINE_CANCEL)
+			branch[F_CANCEL] = cancelAll
 		end
 	end
 	return self

@@ -555,46 +555,51 @@ function Trove.add(handle: number, obj: any): any
 	return obj
 end
 
-local function drainArena(headSlot: number)
-	local slot = headSlot
-	local function drainStep()
-		while slot ~= 0 do
-			-- Read nextBuf dynamically on each iteration in case a callback grows the arena
-			local nb = nextBuf :: buffer
-			local off = (slot - 1) * 4
-			local word = buffer.readu32(nb, off)
-			local nextSlot = bit32.band(word, ARENA_NEXT_MASK)
-			local kind = bit32.band(word, 0xF0000000)
-			local obj = slotObjs[slot]
-			slotObjs[slot] = nil
-			-- Push slot onto intrusive freelist immediately before invoking callback
-			buffer.writeu32(nb, off, freeSlotHead)
-			freeSlotHead = slot
-			slot = nextSlot
+local curArenaSlot = 0
 
-			if obj ~= nil then
-				if kind == KIND_FN then
-					obj()
-				elseif kind == KIND_CONN then
-					obj:Disconnect()
-				elseif kind == KIND_INST then
-					obj:Destroy()
-				elseif kind == KIND_TABLE then
-					cleanupTable(obj)
-				elseif kind == KIND_THREAD and obj ~= coroutine.running() then
-					pcall(task.cancel, obj)
-				end
+local function drainArenaStep()
+	while curArenaSlot ~= 0 do
+		-- Read nextBuf dynamically on each iteration in case a callback grows the arena
+		local slot = curArenaSlot
+		local nb = nextBuf :: buffer
+		local off = (slot - 1) * 4
+		local word = buffer.readu32(nb, off)
+		local nextSlot = bit32.band(word, ARENA_NEXT_MASK)
+		local kind = bit32.band(word, 0xF0000000)
+		local obj = slotObjs[slot]
+		slotObjs[slot] = nil
+		-- Push slot onto intrusive freelist immediately before invoking callback
+		buffer.writeu32(nb, off, freeSlotHead)
+		freeSlotHead = slot
+		curArenaSlot = nextSlot
+
+		if obj ~= nil then
+			if kind == KIND_FN then
+				obj()
+			elseif kind == KIND_CONN then
+				obj:Disconnect()
+			elseif kind == KIND_INST then
+				obj:Destroy()
+			elseif kind == KIND_TABLE then
+				cleanupTable(obj)
+			elseif kind == KIND_THREAD and obj ~= coroutine.running() then
+				pcall(task.cancel, obj)
 			end
 		end
 	end
+end
 
-	-- Error-safe drain: a throwing callback never leaks remaining arena slots
-	while slot ~= 0 do
-		local ok, err = pcall(drainStep)
+local function drainArena(headSlot: number)
+	-- Save/restore cursor so re-entrant Trove.clean/destroy inside a callback is 100% safe with 0 closures
+	local savedSlot = curArenaSlot
+	curArenaSlot = headSlot
+	while curArenaSlot ~= 0 do
+		local ok, err = pcall(drainArenaStep)
 		if not ok then
 			warn("[Trove] Arena cleanup error:", err)
 		end
 	end
+	curArenaSlot = savedSlot
 end
 
 --[=[
