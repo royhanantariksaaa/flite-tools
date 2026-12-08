@@ -40,6 +40,7 @@ local OFF_ID = 16          -- u32
 local OFF_REPEAT = 20      -- i16
 local OFF_CUR_REPEAT = 22  -- u16
 local OFF_FLAGS = 24       -- u32
+local OFF_MARKER_MASK = 28 -- u32 fired bitmask for up to 32 flat stride-2 markers
 
 local KIND_MASK = 0x03
 local FLAG_REVERSES = 0x04
@@ -278,13 +279,17 @@ local function step()
 
 		local markers = markersList[i]
 		local curRep = buffer.readu16(numBuf, off + OFF_CUR_REPEAT)
-		if markers and not isRev and curRep == 0 then
-			local fired = markersFiredList[i]
-			for tMark, cb in pairs(markers) do
-				if not fired[tMark] and elapsed >= tMark then
-					fired[tMark] = true
-					spawnPooled(cb)
+		if markers and not isRev then
+			local firedMask = buffer.readu32(numBuf, off + OFF_MARKER_MASK)
+			local bitIdx = 0
+			for mi = 1, #markers, 2 do
+				local bit = bit32.lshift(1, bitIdx)
+				if not bit32.btest(firedMask, bit) and elapsed >= markers[mi] then
+					firedMask = bit32.bor(firedMask, bit)
+					buffer.writeu32(numBuf, off + OFF_MARKER_MASK, firedMask)
+					spawnPooled(markers[mi + 1])
 				end
+				bitIdx += 1
 			end
 		end
 
@@ -308,17 +313,19 @@ local function step()
 					if isRev then
 						buffer.writeu32(numBuf, off + OFF_FLAGS, bit32.band(flags, bit32.bnot(FLAG_IS_REVERSING)))
 					end
-					if markersFiredList[i] then
-						table.clear(markersFiredList[i])
-					end
+					buffer.writeu32(numBuf, off + OFF_MARKER_MASK, 0)
 				else
 					if markers and not isRev then
-						local fired = markersFiredList[i]
-						for tMark, cb in pairs(markers) do
-							if not fired[tMark] and tMark <= duration + 0.01 then
-								fired[tMark] = true
-								spawnPooled(cb)
+						local firedMask = buffer.readu32(numBuf, off + OFF_MARKER_MASK)
+						local bitIdx = 0
+						for mi = 1, #markers, 2 do
+							local bit = bit32.lshift(1, bitIdx)
+							if not bit32.btest(firedMask, bit) and markers[mi] <= duration + 0.01 then
+								firedMask = bit32.bor(firedMask, bit)
+								buffer.writeu32(numBuf, off + OFF_MARKER_MASK, firedMask)
+								spawnPooled(markers[mi + 1])
 							end
+							bitIdx += 1
 						end
 					end
 					if i <= count and targets[i] == target and goalsList[i] == goals then
@@ -425,6 +432,7 @@ function Tween.to(target: any, info: TweenInfo, goals: { [string]: any }, onComp
 	buffer.writei16(buf, off + OFF_REPEAT, info.RepeatCount)
 	buffer.writeu16(buf, off + OFF_CUR_REPEAT, 0)
 	buffer.writeu32(buf, off + OFF_FLAGS, flags)
+	buffer.writeu32(buf, off + OFF_MARKER_MASK, 0)
 
 	idToIndex[id] = idx
 	targets[idx] = target
@@ -460,9 +468,12 @@ function Tween.to(target: any, info: TweenInfo, goals: { [string]: any }, onComp
 			if not m then
 				m = {}
 				markersList[curIdx] = m
-				markersFiredList[curIdx] = {}
 			end
-			m[time] = markerCb
+			local n = #m
+			if n < 64 then
+				m[n + 1] = time
+				m[n + 2] = markerCb
+			end
 		end
 		return handle
 	end
