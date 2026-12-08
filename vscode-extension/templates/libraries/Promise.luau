@@ -118,6 +118,31 @@ end
 local resolveNode: (self: any, ...any) -> ()
 local rejectNode: (self: any, ...any) -> ()
 
+local function forwardPcall(child: any, ok: boolean, ...)
+	if ok then
+		resolveNode(child, ...)
+	else
+		rejectNode(child, ...)
+	end
+end
+
+local function unwrapAwait(ok: boolean, ...)
+	if not ok then
+		error((...), 3)
+	end
+	return ...
+end
+
+local function resolveDelay(self: any, startTime: number)
+	resolveNode(self, os.clock() - startTime)
+end
+
+local function onTimeoutFired(self: any, child: any, rejectionValue: any)
+	-- Reject child BEFORE cancelling self so self:cancel() cannot overwrite child's status with Cancelled
+	rejectNode(child, if rejectionValue ~= nil then rejectionValue else "TimedOut")
+	self:cancel()
+end
+
 local function runContinuation(child: any, onResolved: any, onRejected: any, mode: number, parent: any)
 	local pFlags = parent[F_FLAGS]
 	local status = bit32.band(pFlags, STATUS_MASK)
@@ -181,31 +206,6 @@ local function runContinuation(child: any, onResolved: any, onRejected: any, mod
 end
 
 local function wakeThread(co: thread, self: any)
-
-local function forwardPcall(child: any, ok: boolean, ...)
-	if ok then
-		resolveNode(child, ...)
-	else
-		rejectNode(child, ...)
-	end
-end
-
-local function unwrapAwait(ok: boolean, ...)
-	if not ok then
-		error((...), 3)
-	end
-	return ...
-end
-
-local function resolveDelay(self: any, startTime: number)
-	resolveNode(self, os.clock() - startTime)
-end
-
-local function onTimeoutFired(self: any, child: any, rejectionValue: any)
-	-- Reject child BEFORE cancelling self so self:cancel() cannot overwrite child's status with Cancelled
-	rejectNode(child, if rejectionValue ~= nil then rejectionValue else "TimedOut")
-	self:cancel()
-end
 	local flags = self[F_FLAGS]
 	local status = bit32.band(flags, STATUS_MASK)
 	local isMulti = bit32.band(flags, FLAG_MULTI) ~= 0
