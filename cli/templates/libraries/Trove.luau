@@ -20,9 +20,12 @@
 
 local RunService = game:GetService("RunService")
 
-local COUNT_MASK = 0x3FFFFFFF
+local COUNT_MASK = 0x1FFFFFFF
+local FLAG_POOLED = 0x20000000
 local FLAG_HAS_META = 0x40000000
 local FLAG_CLEANING = 0x80000000
+local ARENA_FREED_BIT = 0x80000000
+local ARENA_HANDLE_MASK = 0x7FFFFFFF
 
 -- Unique numeric sentinel for BindToRenderStep entries (cannot collide with method name strings)
 local RENDER_STEP_MARKER = 1
@@ -134,6 +137,7 @@ function Trove.acquire(capacity: number?): Trove
 		local t = pool[poolCount]
 		pool[poolCount] = nil
 		poolCount -= 1
+		t[1] = bit32.band(t[1], bit32.bnot(FLAG_POOLED))
 		return t
 	end
 	return Trove.new(capacity)
@@ -143,8 +147,12 @@ end
 	Cleans a Trove and returns it to the internal freelist pool for zero-alloc reuse.
 ]=]
 function Trove.release(trove: Trove)
+	if bit32.btest(trove[1], FLAG_POOLED) then
+		return
+	end
 	trove:Clean()
 	if poolCount < MAX_POOL_SIZE then
+		trove[1] = bit32.bor(trove[1], FLAG_POOLED)
 		poolCount += 1
 		pool[poolCount] = trove
 	end
@@ -482,7 +490,7 @@ function Trove.create(): number
 	if freeHandleHead ~= 0 then
 		local h = freeHandleHead
 		local off = (h - 1) * 4
-		freeHandleHead = buffer.readu32(headBuf :: buffer, off)
+		freeHandleHead = bit32.band(buffer.readu32(headBuf :: buffer, off), ARENA_HANDLE_MASK)
 		buffer.writeu32(headBuf :: buffer, off, 0)
 		return h
 	end
@@ -541,32 +549,43 @@ function Trove.add(handle: number, obj: any): any
 end
 
 local function drainArena(headSlot: number)
-	local nb = nextBuf :: buffer
 	local slot = headSlot
-	while slot ~= 0 do
-		local off = (slot - 1) * 4
-		local word = buffer.readu32(nb, off)
-		local nextSlot = bit32.band(word, ARENA_NEXT_MASK)
-		local kind = bit32.band(word, 0xF0000000)
-		local obj = slotObjs[slot]
-		slotObjs[slot] = nil
-		-- Push slot onto intrusive freelist immediately before invoking callback
-		buffer.writeu32(nb, off, freeSlotHead)
-		freeSlotHead = slot
-		slot = nextSlot
+	local function drainStep()
+		while slot ~= 0 do
+			-- Read nextBuf dynamically on each iteration in case a callback grows the arena
+			local nb = nextBuf :: buffer
+			local off = (slot - 1) * 4
+			local word = buffer.readu32(nb, off)
+			local nextSlot = bit32.band(word, ARENA_NEXT_MASK)
+			local kind = bit32.band(word, 0xF0000000)
+			local obj = slotObjs[slot]
+			slotObjs[slot] = nil
+			-- Push slot onto intrusive freelist immediately before invoking callback
+			buffer.writeu32(nb, off, freeSlotHead)
+			freeSlotHead = slot
+			slot = nextSlot
 
-		if obj ~= nil then
-			if kind == KIND_FN then
-				obj()
-			elseif kind == KIND_CONN then
-				obj:Disconnect()
-			elseif kind == KIND_INST then
-				obj:Destroy()
-			elseif kind == KIND_TABLE then
-				cleanupTable(obj)
-			elseif kind == KIND_THREAD and obj ~= coroutine.running() then
-				pcall(task.cancel, obj)
+			if obj ~= nil then
+				if kind == KIND_FN then
+					obj()
+				elseif kind == KIND_CONN then
+					obj:Disconnect()
+				elseif kind == KIND_INST then
+					obj:Destroy()
+				elseif kind == KIND_TABLE then
+					cleanupTable(obj)
+				elseif kind == KIND_THREAD and obj ~= coroutine.running() then
+					pcall(task.cancel, obj)
+				end
 			end
+		end
+	end
+
+	-- Error-safe drain: a throwing callback never leaks remaining arena slots
+	while slot ~= 0 do
+		local ok, err = pcall(drainStep)
+		if not ok then
+			warn("[Trove] Arena cleanup error:", err)
 		end
 	end
 end
@@ -580,7 +599,7 @@ function Trove.clean(handle: number)
 	end
 	local hOff = (handle - 1) * 4
 	local headSlot = buffer.readu32(headBuf, hOff)
-	if headSlot == 0 then
+	if headSlot == 0 or bit32.btest(headSlot, ARENA_FREED_BIT) then
 		return
 	end
 	buffer.writeu32(headBuf, hOff, 0)
@@ -596,7 +615,10 @@ function Trove.destroy(handle: number)
 	end
 	local hOff = (handle - 1) * 4
 	local headSlot = buffer.readu32(headBuf, hOff)
-	buffer.writeu32(headBuf, hOff, freeHandleHead)
+	if bit32.btest(headSlot, ARENA_FREED_BIT) then
+		return
+	end
+	buffer.writeu32(headBuf, hOff, bit32.bor(freeHandleHead, ARENA_FREED_BIT))
 	freeHandleHead = handle
 	if headSlot ~= 0 then
 		drainArena(headSlot)

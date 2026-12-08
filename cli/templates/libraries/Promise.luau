@@ -524,6 +524,10 @@ function Promise.all(promises: { any }): any
 				resolveNode(self, results)
 			end
 		else
+			if bit32.band(item[F_FLAGS], STATUS_MASK) == STATUS_CANCELLED then
+				self:cancel()
+				return self
+			end
 			item:andThen(function(val)
 				results[i] = val
 				remaining -= 1
@@ -532,6 +536,10 @@ function Promise.all(promises: { any }): any
 				end
 			end, function(err)
 				rejectNode(self, err)
+			end):finally(function(status)
+				if status == "Cancelled" then
+					self:cancel()
+				end
 			end)
 		end
 	end
@@ -584,7 +592,23 @@ function Promise:cancel()
 	local parent = self[F_PARENT]
 	self[F_PARENT] = nil
 	if parent ~= nil then
-		parent:cancel()
+		-- Only propagate cancel to parent if no other active sibling consumer remains
+		local hasActiveSibling = bit32.band(parent[F_FLAGS], FLAG_INLINE_WAIT) ~= 0
+		if not hasActiveSibling then
+			local parentHandlers = parent[F_HANDLERS]
+			if type(parentHandlers) == "table" then
+				for i = 1, #parentHandlers, 4 do
+					local sibling = parentHandlers[i]
+					if sibling ~= self and type(sibling) == "table" and bit32.band(sibling[F_FLAGS], STATUS_MASK) == STATUS_STARTED then
+						hasActiveSibling = true
+						break
+					end
+				end
+			end
+		end
+		if not hasActiveSibling then
+			parent:cancel()
+		end
 	end
 
 	flushHandlers(self)
@@ -614,8 +638,9 @@ function Promise:timeout(seconds: number, rejectionValue: any?): any
 	end
 	local child = createNode(STATUS_STARTED, self)
 	local timer = task.delay(seconds, function()
-		self:cancel()
+		-- Reject child BEFORE cancelling self so self:cancel() cannot overwrite child's status with Cancelled
 		rejectNode(child, if rejectionValue ~= nil then rejectionValue else "TimedOut")
+		self:cancel()
 	end)
 	child[F_FLAGS] = bit32.bor(STATUS_STARTED, FLAG_INLINE_CANCEL)
 	child[F_CANCEL] = function()

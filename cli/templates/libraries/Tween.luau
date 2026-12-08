@@ -172,11 +172,18 @@ end
 local function step()
 	local now = os.clock()
 	local i = count
-	local buf = numBuf
 	while i >= 1 do
+		if i > count then
+			i = count
+			if i < 1 then
+				break
+			end
+		end
+
 		local off = (i - 1) * STRIDE
 		local target = targets[i]
-		local flags = buffer.readu32(buf, off + OFF_FLAGS)
+		local goals = goalsList[i]
+		local flags = buffer.readu32(numBuf, off + OFF_FLAGS)
 		local kind = bit32.band(flags, KIND_MASK)
 
 		if kind == 1 and target.Parent == nil then
@@ -185,21 +192,20 @@ local function step()
 			continue
 		end
 
-		local elapsedSinceStart = now - buffer.readf64(buf, off + OFF_START_TIME)
-		local delay = buffer.readf32(buf, off + OFF_DELAY)
+		local elapsedSinceStart = now - buffer.readf64(numBuf, off + OFF_START_TIME)
+		local delay = buffer.readf32(numBuf, off + OFF_DELAY)
 		if elapsedSinceStart < delay then
 			i -= 1
 			continue
 		end
 
-		local duration = buffer.readf32(buf, off + OFF_DURATION)
+		local duration = buffer.readf32(numBuf, off + OFF_DURATION)
 		local elapsed = elapsedSinceStart - delay
 		local alpha = if duration > 0 then math.clamp(elapsed / duration, 0, 1) else 1
 		local isRev = bit32.btest(flags, FLAG_IS_REVERSING)
 		local effectiveAlpha = if isRev then (1 - alpha) else alpha
 		local curved = TweenService:GetValue(effectiveAlpha, easingStyles[i], easingDirs[i])
 
-		local goals = goalsList[i]
 		local starts = startValuesList[i]
 
 		if kind == 2 then
@@ -217,8 +223,14 @@ local function step()
 			end
 		end
 
+		-- Guard against re-entrant cancel/removal inside target.set()
+		if i > count or targets[i] ~= target or goalsList[i] ~= goals then
+			i -= 1
+			continue
+		end
+
 		local markers = markersList[i]
-		local curRep = buffer.readu16(buf, off + OFF_CUR_REPEAT)
+		local curRep = buffer.readu16(numBuf, off + OFF_CUR_REPEAT)
 		if markers and not isRev and curRep == 0 then
 			local fired = markersFiredList[i]
 			for tMark, cb in pairs(markers) do
@@ -229,30 +241,46 @@ local function step()
 			end
 		end
 
+		-- Guard against re-entrant cancel/removal inside marker callback
+		if i > count or targets[i] ~= target or goalsList[i] ~= goals then
+			i -= 1
+			continue
+		end
+
 		if alpha >= 1 then
-			local rep = buffer.readi16(buf, off + OFF_REPEAT)
-			if rep == -1 or curRep < rep then
-				buffer.writef64(buf, off + OFF_START_TIME, now)
-				buffer.writeu16(buf, off + OFF_CUR_REPEAT, curRep + 1)
-				if bit32.btest(flags, FLAG_REVERSES) then
-					buffer.writeu32(buf, off + OFF_FLAGS, bit32.bxor(flags, FLAG_IS_REVERSING))
-				elseif markersFiredList[i] then
-					table.clear(markersFiredList[i])
-				end
+			local reverses = bit32.btest(flags, FLAG_REVERSES)
+			if reverses and not isRev then
+				-- Always play the reverse phase for RepeatCount >= 0 when Reverses == true
+				buffer.writef64(numBuf, off + OFF_START_TIME, now)
+				buffer.writeu32(numBuf, off + OFF_FLAGS, bit32.bor(flags, FLAG_IS_REVERSING))
 			else
-				if markers and not isRev then
-					local fired = markersFiredList[i]
-					for tMark, cb in pairs(markers) do
-						if not fired[tMark] and tMark <= duration + 0.01 then
-							fired[tMark] = true
+				local rep = buffer.readi16(numBuf, off + OFF_REPEAT)
+				if rep == -1 or curRep < rep then
+					buffer.writef64(numBuf, off + OFF_START_TIME, now)
+					buffer.writeu16(numBuf, off + OFF_CUR_REPEAT, curRep + 1)
+					if isRev then
+						buffer.writeu32(numBuf, off + OFF_FLAGS, bit32.band(flags, bit32.bnot(FLAG_IS_REVERSING)))
+					end
+					if markersFiredList[i] then
+						table.clear(markersFiredList[i])
+					end
+				else
+					if markers and not isRev then
+						local fired = markersFiredList[i]
+						for tMark, cb in pairs(markers) do
+							if not fired[tMark] and tMark <= duration + 0.01 then
+								fired[tMark] = true
+								spawnPooled(cb)
+							end
+						end
+					end
+					if i <= count and targets[i] == target and goalsList[i] == goals then
+						local cb = callbacks[i]
+						removeAt(i)
+						if cb then
 							spawnPooled(cb)
 						end
 					end
-				end
-				local cb = callbacks[i]
-				removeAt(i)
-				if cb then
-					spawnPooled(cb)
 				end
 			end
 		end
