@@ -528,6 +528,15 @@ function Trove.add(handle: number, obj: any): any
 		kind = KIND_THREAD
 	end
 
+	if headBuf == nil then
+		return nil
+	end
+	local hOff = (handle - 1) * 4
+	local prevHead = buffer.readu32(headBuf :: buffer, hOff)
+	if bit32.btest(prevHead, ARENA_FREED_BIT) then
+		return nil
+	end
+
 	local slot: number
 	if freeSlotHead ~= 0 then
 		slot = freeSlotHead
@@ -540,8 +549,6 @@ function Trove.add(handle: number, obj: any): any
 		slotTop = slot
 	end
 
-	local hOff = (handle - 1) * 4
-	local prevHead = buffer.readu32(headBuf :: buffer, hOff)
 	buffer.writeu32(headBuf :: buffer, hOff, slot)
 	buffer.writeu32(nextBuf :: buffer, (slot - 1) * 4, bit32.bor(prevHead, kind))
 	slotObjs[slot] = obj

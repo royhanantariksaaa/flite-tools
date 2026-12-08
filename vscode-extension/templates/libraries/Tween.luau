@@ -250,8 +250,8 @@ local function step()
 		if alpha >= 1 then
 			local reverses = bit32.btest(flags, FLAG_REVERSES)
 			if reverses and not isRev then
-				-- Always play the reverse phase for RepeatCount >= 0 when Reverses == true
-				buffer.writef64(numBuf, off + OFF_START_TIME, now)
+				-- Always play the reverse phase immediately (do not re-apply DelayTime)
+				buffer.writef64(numBuf, off + OFF_START_TIME, now - delay)
 				buffer.writeu32(numBuf, off + OFF_FLAGS, bit32.bor(flags, FLAG_IS_REVERSING))
 			else
 				local rep = buffer.readi16(numBuf, off + OFF_REPEAT)

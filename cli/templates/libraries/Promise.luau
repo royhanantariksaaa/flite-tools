@@ -597,11 +597,20 @@ function Promise:cancel()
 		if not hasActiveSibling then
 			local parentHandlers = parent[F_HANDLERS]
 			if type(parentHandlers) == "table" then
-				for i = 1, #parentHandlers, 4 do
-					local sibling = parentHandlers[i]
-					if sibling ~= self and type(sibling) == "table" and bit32.band(sibling[F_FLAGS], STATUS_MASK) == STATUS_STARTED then
+				local idx = 1
+				local n = #parentHandlers
+				while idx <= n do
+					local entry = parentHandlers[idx]
+					if type(entry) == "thread" then
+						-- Active :await() waiter on parent
 						hasActiveSibling = true
 						break
+					else
+						if entry ~= self and type(entry) == "table" and bit32.band(entry[F_FLAGS], STATUS_MASK) == STATUS_STARTED then
+							hasActiveSibling = true
+							break
+						end
+						idx += 4
 					end
 				end
 			end
