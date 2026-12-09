@@ -36,6 +36,7 @@
     "onCommand:flite.addLibraries",
     "onCommand:flite.installDependencies",
     "onCommand:flite.ejectTemplate",
+    "onCommand:flite.openStudio",
     "onCommand:flite.argonServe",
     "onCommand:flite.storybook",
     "onCommand:flite.sync",
@@ -65,6 +66,11 @@
           "type": "boolean",
           "default": true,
           "description": "Enable live Roblox security & client-server boundary warnings on .luau files."
+        },
+        "flite.studioPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional custom path to RobloxStudioBeta.exe (Windows), RobloxStudio.app (macOS), or vinegar (Linux). Leave blank for automatic detection."
         }
       }
     },
@@ -128,6 +134,11 @@
         "icon": "$(file-code)"
       },
       {
+        "command": "flite.openStudio",
+        "title": "Flite: Open Roblox Studio",
+        "icon": "$(vm-running)"
+      },
+      {
         "command": "flite.argonServe",
         "title": "Flite: Start Argon Serve",
         "icon": "$(play)"
@@ -181,6 +192,11 @@
         }
       ],
       "view/title": [
+        {
+          "command": "flite.openStudio",
+          "when": "view == flite.explorer",
+          "group": "navigation@0"
+        },
         {
           "command": "flite.switch",
           "when": "view == flite.explorer",

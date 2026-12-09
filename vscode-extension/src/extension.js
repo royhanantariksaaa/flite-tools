@@ -3,6 +3,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createIntelliSenseProviders } = require("./intellisense");
 const { registerDiagnostics } = require("./diagnostics");
+const { openStudioMenu } = require("./studio");
 
 let enginePromise = null;
 function getEngine() {
@@ -139,6 +140,12 @@ class FliteTreeProvider {
     tplItem.command = { command: "flite.ejectTemplate", title: "Customize Templates", arguments: [root] };
     items.push(tplItem);
 
+    const studioItem = new vscode.TreeItem("Open Roblox Studio", vscode.TreeItemCollapsibleState.None);
+    studioItem.iconPath = new vscode.ThemeIcon("vm-running");
+    studioItem.description = "Launch instance / place";
+    studioItem.command = { command: "flite.openStudio", title: "Open Roblox Studio", arguments: [root] };
+    items.push(studioItem);
+
     const argonItem = new vscode.TreeItem("Start Argon Serve", vscode.TreeItemCollapsibleState.None);
     argonItem.iconPath = new vscode.ThemeIcon("play");
     argonItem.command = { command: "flite.argonServe", title: "Start Argon Serve", arguments: [root] };
@@ -254,6 +261,7 @@ function activate(context) {
       { label: "$(symbol-class) Add Kind", description: "Add a custom class rule to architecture.json", cmd: "flite.addKind" },
       { label: "$(file-code) Templates", description: "Eject a built-in template into .flite/templates/", cmd: "flite.ejectTemplate" },
       { label: "$(package) Dependencies", description: "Add Echo, Weave & Flite runtime submodules + Tween", cmd: "flite.installDependencies" },
+      { label: "$(vm-running) Studio", description: "Open a Roblox Studio instance or workspace place", cmd: "flite.openStudio" },
       { label: "$(play) Argon Serve", description: "Start live sync with Roblox Studio via Argon", cmd: "flite.argonServe" },
       { label: "$(preview) Storybook", description: "Open rur-native UI Storybook preview", cmd: "flite.storybook" },
 
@@ -737,6 +745,11 @@ function activate(context) {
     term.sendText(cmd, true);
   };
 
+  const cmdOpenStudio = vscode.commands.registerCommand("flite.openStudio", async (rootHint) => {
+    const root = rootHint ? await resolveWorkspaceRoot(rootHint) : getActiveRoot();
+    await openStudioMenu(context, root, { outputChannel, runInProjectTerminal });
+  });
+
   const cmdArgon = vscode.commands.registerCommand("flite.argonServe", (rootHint) =>
     runInProjectTerminal("Argon", "argon serve", rootHint)
   );
@@ -822,6 +835,7 @@ function activate(context) {
     cmdAddLibs,
     cmdEjectTpl,
     cmdInstallDeps,
+    cmdOpenStudio,
     cmdArgon,
     cmdStorybook,
     cmdRefresh,

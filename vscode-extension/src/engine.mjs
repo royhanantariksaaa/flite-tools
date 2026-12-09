@@ -17,7 +17,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ARCH_FILE = "architecture.json";
 export const STARTER_LIBRARIES = [
   { id: "Tween", file: "Tween.luau", desc: "Fast SoA tween scheduler required by Weave & Flite" },
-  { id: "Promise", file: "Promise.luau", desc: "Lightweight (~7.5 KB) zero-dep Promise required by Flite" },
+  { id: "Promise", file: "Promise.luau", desc: "VM-optimized zero-dep Promise required by Flite" },
+  { id: "Trove", file: "Trove.luau", desc: "VM-optimized array-only Trove cleanup container" },
 ];
 
 export const TEMPLATES = {
@@ -65,7 +66,7 @@ local Flite = require(ReplicatedStorage.Libraries.Flite)
 local FliteTypes = require(ReplicatedStorage.Libraries.FliteTypes)
 
 return Flite.shared("{{Name}}", function(self: FliteTypes.Shared)
-\tself:expose("compute", function(_self, input: number)
+\tself:expose("compute", function(_self, _player, input: number)
 \t\treturn input
 \tend)
 end)
@@ -811,12 +812,13 @@ export function installFliteDependencies(root, arch, { dryRun = false, includeOp
     const toBundle = [];
     if (!fs.existsSync(path.join(root, libRoute, "Tween.luau"))) toBundle.push("Tween");
     if (!fs.existsSync(path.join(root, libRoute, "Promise.luau"))) toBundle.push("Promise");
+    if (!fs.existsSync(path.join(root, libRoute, "Trove.luau"))) toBundle.push("Trove");
     if (toBundle.length) installStarterLibraries(root, arch, toBundle);
   }
   return { planned, skipped, errors, needsManual, dryRun };
 }
 
-export function installStarterLibraries(root, arch, libIds = ["Tween", "Promise"], { force = false } = {}) {
+export function installStarterLibraries(root, arch, libIds = ["Tween", "Promise", "Trove"], { force = false } = {}) {
   const bundledDir = getBundledLibrariesDir();
   if (!bundledDir) throw new Error("Bundled starter libraries directory not found.");
   const targetRelDir = getLibrariesDir(root, arch);

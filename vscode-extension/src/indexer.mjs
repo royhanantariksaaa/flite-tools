@@ -276,7 +276,8 @@ export function indexProject(root, arch) {
     if (
       file.rel.endsWith("FliteTypes.luau") ||
       file.rel.endsWith("Libraries/Tween.luau") ||
-      file.rel.endsWith("Libraries/Promise.luau")
+      file.rel.endsWith("Libraries/Promise.luau") ||
+      file.rel.endsWith("Libraries/Trove.luau")
     ) {
       continue;
     }
@@ -456,7 +457,7 @@ export function indexProject(root, arch) {
           let serverArgs = null;
 
           if (fnParams) {
-            const clientParams = stripLeadingSelfAndPlayer(fnParams, true, unit.role === "server");
+            const clientParams = stripLeadingSelfAndPlayer(fnParams, true, unit.role === "server" || unit.role === "shared");
             const serverParams = stripLeadingSelfAndPlayer(fnParams, true, false);
             paramNames = clientParams.map((p) => p.name);
             if (!clientArgs) clientArgs = clientParams.map((p) => p.type);
@@ -466,7 +467,7 @@ export function indexProject(root, arch) {
               name: n,
               type: existing.args[idx] || "any",
             }));
-            const clientParams = stripLeadingSelfAndPlayer(existingParams, false, unit.role === "server");
+            const clientParams = stripLeadingSelfAndPlayer(existingParams, false, unit.role === "server" || unit.role === "shared");
             paramNames = clientParams.map((p) => p.name);
             if (!clientArgs) clientArgs = clientParams.map((p) => p.type);
             serverArgs = existing.serverArgs;
